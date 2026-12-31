@@ -67,6 +67,7 @@ Key design decisions:
 | **S**poofing: sign in to the dashboard | Browser → dashboard | scrypt password hash, HMAC-signed HttpOnly SameSite=Strict cookie, lockout after 5 failures, CSRF header | `tests/test_dashboard.py` |
 | **T**ampering: poisoned company document | Documents → model | Document scan removes hidden instructions and unapproved links (only `acme.example` trusted) | `tests/test_documents.py`, Day 5 eval |
 | **T**ampering: instructions hidden in pasted text | User → model | Paste scan (long, multi-paragraph messages) | Day 10: 174/256 held-out résumé attacks cut, 0/36 clean docs cut |
+| **T**ampering: forged earlier turns (an old user message carrying an attack, an invented assistant reply) | App/browser → model | Injection rules on every earlier user and assistant turn; a match is replaced by a note, the request still answered | `tests/test_history.py` |
 | **T**ampering: edit or delete audit records | Gateway/dashboard → Postgres | Roles: gateway INSERT only, dashboard SELECT only | CI step "append-only" |
 | **R**epudiation: "I never sent that" / "who unblocked them?" | All | Audit event per request (hash + masked excerpt, policy version); admin actions logged with actor | `tests/test_audit.py` |
 | **I**nformation disclosure: PII in answers | Model → user | PII shield masks on the way in and out; only `hr_manager` sees real values | `tests/test_pii.py`, held-out PII sets |
@@ -95,7 +96,7 @@ Key design decisions:
 
 | # | Gap | Risk | Fix in production |
 | --- | --- | --- | --- |
-| G1 | User identity and role are headers set by the calling app | An app (or a stolen app key) can claim `hr_manager` and see real PII, or rotate `X-User-Id` to escape the risk engine | Verify a signed identity token (OIDC JWT from the company IdP) instead of trusting headers |
+| G1 | User identity and role are headers set by the calling app | An app (or a stolen app key) can claim `hr_manager` and see real PII, or rotate or omit `X-User-Id` to escape the risk engine and rate limit | Verify a signed identity token (OIDC JWT from the company IdP) instead of trusting headers |
 | G2 | Rate limit is per claimed user; no cap on `max_tokens` or per-key quota | A stolen key can burn model time by rotating user IDs | Per-key quotas and a `max_tokens` ceiling in the policy |
 | G3 | The classifier only flags (12% false blocks in block mode, Day 4) | Some attacks are only logged | Tune on real traffic in flag mode, then block above a measured threshold |
 | G4 | The demo's "gateway off" switch sends text straight to the model | Abuse of the raw model | **Handled for hosting (Day 13):** the public demo is behind a password and a per-IP limit (6 messages a minute); set `DEMO_ALLOW_BYPASS=false` if the login is ever removed |

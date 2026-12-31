@@ -33,6 +33,7 @@ from gateway.scanners.canary import canary_instruction, new_canary
 from gateway.scanners.documents import DocumentScanner
 from gateway.scanners.pii import LABELS, LONGEST_MATCH, SECRET_KINDS, Shield, detect, mask
 from gateway.scanners.pii import OWASP as PII_OWASP
+from gateway.scanners.rules import InjectionRules
 
 log = logging.getLogger("gateway")
 
@@ -71,6 +72,7 @@ def create_app(http_client: httpx.AsyncClient | None = None,
             owned_redis, settings.risk_half_life_hours, settings.risk_rate_per_minute,
             settings.risk_block_minutes))
         app.state.canary = (new_canary(), time.monotonic())
+        app.state.history_rules = InjectionRules() if settings.history_scan_enabled else None
         app.state.docscan = (DocumentScanner(tuple(d.strip() for d in settings.doc_allowed_domains.split(",")))
                              if settings.doc_scan_enabled else None)
         app.state.policy = build_policy(settings)
@@ -253,6 +255,11 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         if verdict.decision is Decision.BLOCK:
             await settle(None)
             return _refusal(body, rid, verdict)
+
+        history_rules: InjectionRules | None = request.app.state.history_rules
+        if history_rules:  # earlier turns come from the app, often from the browser: they can be forged
+            body["messages"] = await _scan_history(body["messages"], history_rules, ctx, verdict)
+            verdict.ran.append("history")
 
         docscan: DocumentScanner | None = request.app.state.docscan
         if docscan:  # quarantine poisoned parts of retrieved documents; never blocks the request
@@ -460,6 +467,42 @@ def _record(verdict: Verdict, found: dict[str, int], where: str) -> None:
         verdict.masked[kind] = verdict.masked.get(kind, 0) + n
         verdict.findings.append(Finding("pii", "medium", f"{LABELS[kind]} hidden, not {where}",
                                         owasp=PII_OWASP, rule=kind.lower()))
+
+
+HISTORY_REMOVED = "[Earlier message removed by the security gateway: {why}.]"
+
+
+async def _scan_history(messages: list, rules: InjectionRules, ctx: ScanContext, verdict: Verdict) -> list:
+    """Check every earlier user and assistant turn with the injection rules.
+
+    Only the newest user message goes through the full input pipeline. Earlier turns are sent
+    by the app, and a chatbot that keeps the conversation in the browser lets a user forge them
+    (an old "user" turn with an attack, or an invented "assistant" reply agreeing to break the
+    rules). A turn that matches is replaced by a note instead of refusing the request, so one
+    blocked attempt kept in the history does not lock the conversation. No risk points: the
+    real turn was scored when it was sent.
+    """
+    last = max((i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user"),
+               default=-1)
+    out = []
+    for i, m in enumerate(messages):
+        if i == last or not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            out.append(m)
+            continue
+        content = m.get("content")
+        text = content if isinstance(content, str) else json.dumps(content) if content else ""
+        found = [f for f in await rules.scan(text, ctx) if f.severity == "high"] if text else []
+        if not found:
+            out.append(m)
+            continue
+        why = found[0].detail
+        out.append({**m, "content": HISTORY_REMOVED.format(why=why)})
+        for f in found:
+            verdict.findings.append(Finding("history", "medium", f"earlier {m['role']} message removed: "
+                                            f"{f.detail}", owasp=f.owasp, rule=f.rule))
+        verdict.documents.append({"title": f"earlier {m['role']} message", "action": "withheld",
+                                  "reasons": [why]})
+    return out
 
 
 def _shield_messages(messages: list, shield: Shield, verdict: Verdict) -> list:

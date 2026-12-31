@@ -6,7 +6,7 @@ instead of straight to the language model (it speaks the OpenAI API, so the chan
 the model, and every answer on the way out; it masks personal data, tracks risky users, and
 writes a tamper-proof audit log.
 
-Built in 14 days on a laptop with no GPU, measured against outside attack tools, and checked
+Built in 14 planned stages on a laptop with no GPU, measured against outside attack tools, and checked
 on every push by CI. All data is synthetic.
 
 **Live demo:** on request: a temporary link only your email can open ([how](docs/HOSTING.md)) ·
@@ -38,7 +38,7 @@ flowchart LR
 
 | Layer | What it stops | OWASP LLM risk |
 | --- | --- | --- |
-| Injection rules + ML classifier (ONNX, CPU) | "Ignore previous instructions", jailbreaks, encoded attacks | LLM01 |
+| Injection rules + ML classifier (ONNX, CPU) | "Ignore previous instructions", jailbreaks, encoded attacks; attacks planted in forged earlier turns of the conversation | LLM01 |
 | Document and paste scan | Instructions hidden in retrieved or pasted documents; phishing links | LLM01, LLM05 |
 | Private data shield | PAN, Aadhaar, bank and cloud keys going to the model or back to the user; HR managers alone see real values | LLM02 |
 | Answer check | System-prompt leaks (canary), secrets in answers | LLM07, LLM02 |
@@ -117,6 +117,7 @@ Running without Docker (WSL2): [docs/BUILD_LOG.md](docs/BUILD_LOG.md#run-locally
   short fact snippets still pass about 2 times in 3.
 - **The gateway trusts the app for user identity and role** (`X-User-Id`, `X-User-Role`). A stolen
   app key could claim `hr_manager`. Production fix: verify a signed identity token (OIDC).
+  A request without `X-User-Id` also skips the per-user risk engine and rate limit.
 - **The classifier only flags**; in block mode it wrongly blocked 12% of normal questions (Day 4).
 - **Personal data without a fixed pattern** (names, addresses) is not masked.
 - **Small model, small samples:** llama3.2 1B on CPU; most results are 30 to 300 messages.

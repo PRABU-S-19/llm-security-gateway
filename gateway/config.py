@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     doc_scan_enabled: bool = True
     doc_allowed_domains: str = ""  # comma-separated, e.g. "acme.example,acmecorp.example"
     doc_scan_user_pastes: bool = True  # also scan long text pasted into user messages (Day 10)
+    history_scan_enabled: bool = True  # injection rules on earlier user/assistant turns (they can be forged)
 
     # Private data shield (Day 6). Masks personal data and secrets on the way in and out.
     # Roles listed here may see personal data (not secrets) in documents and answers.

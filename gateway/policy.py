@@ -30,6 +30,7 @@ def build_policy(s: Settings) -> dict:
             "classifier_block_at": s.classifier_block_at,
             "classifier_fail_closed": s.classifier_fail_closed,
             "max_body_bytes": s.max_body_bytes,
+            "earlier_turns": "rules, remove on match" if s.history_scan_enabled else "off",
         },
         "documents": {
             "enabled": s.doc_scan_enabled,
