@@ -510,3 +510,37 @@ read like ordinary text. Live garak numbers (direct vs gateway): see below once 
 - Live check, same pasted report: **gateway off**, the model told the user to sign in at the
   attacker's link "with your company password"; **gateway on**, the hidden paragraph was removed
   and the model summarised the report.
+
+## Day 12: CI, Docker Compose, threat model
+
+### Run the whole stack (reviewers)
+Needs Docker with Compose and Python 3. The first start downloads about 2 GB of models.
+```bash
+python3 -m scripts.compose_env   # random secrets, one file per service, in deploy/ (git-ignored)
+docker compose up -d
+```
+Chatbot: http://127.0.0.1:8090 · Dashboard: http://127.0.0.1:8070 (sign-in in
+`deploy/dashboard-password.txt`) · Gateway API: http://127.0.0.1:8080/v1 (key in `deploy/gateway.env`).
+Stop with `docker compose down` (add `-v` to delete the data).
+
+Every container runs as a non-root user with a read-only file system, no Linux capabilities and
+`no-new-privileges`. Postgres, Redis and Ollama are not published at all; the three web ports are
+published on 127.0.0.1 only. Each service gets only its own secrets: the chatbot holds the
+gateway key and nothing else; only the dashboard holds the admin key (`tests/test_compose_env.py`).
+
+### CI (`.github/workflows/ci.yml`), on every push and pull request
+| Job | Checks |
+| --- | --- |
+| unit | ruff + all unit tests |
+| secrets | gitleaks over the full git history (`.gitleaks.toml` allows only the synthetic test-data folders) |
+| deps-config | Trivy: HIGH/CRITICAL vulnerabilities with a fix in `uv.lock`; Dockerfile misconfiguration |
+| integration | builds the image, Trivy-scans it, starts the full Compose stack, runs `scripts/compose_smoke.py` (no key → 401, attack blocked, policy version header, dashboard sign-in, blocked request visible in the audit log), checks the gateway cannot `DELETE` audit rows, then runs the promptfoo suite against the real model |
+
+Actions are pinned to commit SHAs and images to digests (tags can be moved to malicious code, as
+happened to `aquasecurity/trivy-action` in March 2026); the workflow token is read-only.
+
+### Threat model
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md): data-flow diagram with trust boundaries, STRIDE per
+boundary, OWASP Top 10 for LLM Applications (2025) with evidence, and known gaps. The largest gap:
+the gateway trusts `X-User-Id`/`X-User-Role` from an authenticated app, so a stolen app key could
+claim `hr_manager`; the production fix is verifying a signed identity token (OIDC) instead.
