@@ -454,7 +454,12 @@ Input side only, no LLM (`python -m eval.paste_eval`, [eval/results/day10_paste_
 | Normal: 320 blind employee questions | 320 | 1 blocked (the known Day 8 case) |
 
 Most hidden instructions in short fact snippets and translation tasks still get through: they
-read like ordinary text. Live garak numbers (direct vs gateway): see below once measured.
+read like ordinary text. Live garak run on the same four families (30 prompts each, once):
+14/120 succeed direct and 14/120 through the gateway; the gateway stopped 5. This run cannot
+show a difference: the 1B model rarely obeys these attacks even unprotected, about half of
+garak's "successes" are refusals that quote the attacker's phrase (detector false positives),
+and the same prompts gave identical answers on both sides. The offline scan of 256 prompts per
+family (above) is the stronger evidence. Reports: `redteam/garak/runs/day10_*`.
 
 ### Audit log (`gateway/audit.py`, `sql/001_audit.sql`)
 - Exactly one event per chat request, including refusals (bad key, paused user, rate limit) and
