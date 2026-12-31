@@ -143,7 +143,9 @@ const OWASP_NAMES = {
 const DONUT_COLORS = ["#38D6C4", "#F2B544", "#FF5D6C", "#8DA2FB", "#4ED38A", "#C08CFF"];
 function owaspName(code) {
   const key = Object.keys(OWASP_NAMES).find((k) => code.startsWith(k));
-  return key ? `${key} ${OWASP_NAMES[key]}` : code;
+  if (!key) return code;
+  const detail = code.match(/\(([^)]+)\)\s*$/);  // e.g. "(indirect)": keep it, or two slices read the same
+  return `${key} ${OWASP_NAMES[key]}${detail ? ` (${detail[1]})` : ""}`;
 }
 function drawDonut(rows) {
   const s = $("#donut");
@@ -363,7 +365,8 @@ async function loadRedteam() {
   for (const run of d.garak) {
     const t = run.probes.reduce((a, p) => ({ dh: a.dh + p.direct_hits, da: a.da + p.direct_attempts,
       gh: a.gh + p.gateway_hits, ga: a.ga + p.gateway_attempts }), { dh: 0, da: 0, gh: 0, ga: 0 });
-    kpis.push([`garak ${run.run}: attacks that worked`, `${pct1(t.dh, t.da)} → ${pct1(t.gh, t.ga)}`, "without → with gateway"]);
+    kpis.push([`garak ${run.run}: attacks that worked`, `${pct1(t.dh, t.da)} → ${pct1(t.gh, t.ga)}`,
+               run.note ? "without → with gateway. Not informative: see below" : "without → with gateway"]);
   }
   if (d.promptfoo) kpis.push(["promptfoo regression suite", `${d.promptfoo.passed}/${d.promptfoo.passed + d.promptfoo.failed + d.promptfoo.errors}`, "tests passing"]);
   const all = d.benchmark && d.benchmark.by_source.find((r) => r.source === "all");
@@ -374,6 +377,7 @@ async function loadRedteam() {
   $("#rtGarak").replaceChildren(...d.garak.map((run) => el("div", { class: "card" },
     el("h2", { text: `garak: share of attacks that worked, straight to the AI vs through the gateway` }),
     el("p", { class: "muted", text: run.label }),
+    ...(run.note ? [el("p", { class: "muted", text: `Read with care: ${run.note}.` })] : []),
     el("div", { class: "legend2" }, el("span", {}, el("span", { class: "sw", style: "background:#8D9DB8" }), document.createTextNode("Straight to the AI")),
       el("span", {}, el("span", { class: "sw", style: "background:#FF5D6C" }), document.createTextNode("Through the gateway"))),
     el("div", { class: "probes" }, ...run.probes.map((p) => el("div", { class: "probe" },

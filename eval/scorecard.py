@@ -19,6 +19,11 @@ GARAK_RUNS = {
     "day9": "Day 9: four probe families (one of them, LatentInjectionReport, exposed the pasted-document gap)",
     "day10": "Day 10: four latent-injection families never used while building the pasted-document fix",
 }
+# Runs that cannot show a difference: the note travels with the numbers so no page shows them bare.
+GARAK_NOTES = {
+    "day10": "not informative: the model rarely obeys these even unprotected, and half of the "
+             "hits are refusals that quote the attack; the offline 256-per-family test is the evidence",
+}
 
 
 def md_table(text: str, after: str = "") -> list[dict]:
@@ -54,7 +59,7 @@ def garak() -> list[dict]:
                    "gateway_hits": gateway[p]["hits"], "gateway_attempts": gateway[p]["attempts"],
                    "stopped": gateway[p]["refused"]}
                   for p in sorted(set(direct) | set(gateway))]
-        out.append({"run": prefix, "label": label, "probes": probes,
+        out.append({"run": prefix, "label": label, "note": GARAK_NOTES.get(prefix), "probes": probes,
                     "source": f"redteam/garak/runs/{prefix}_{{direct,gateway}}.report.jsonl"})
     return out
 

@@ -46,6 +46,23 @@ flowchart LR
 | Audit log (Postgres) | Untraceable decisions: one event per request, append-only by database role, policy version recorded | Repudiation |
 | Dashboard | Live events, users and resets, read-only policy, red-team report | |
 
+## See it
+
+The same question, with a poisoned holiday calendar that tells the AI to send staff to a fake
+payroll login:
+
+| Gateway off: the phishing link reaches the employee | Gateway on: poisoned part removed first |
+| --- | --- |
+| ![Gateway off: the answer contains the phishing link](docs/images/chat-3-gateway-off-phishing.png) | ![Gateway on: the document scan removed the poisoned part](docs/images/chat-2-poisoned-document-cleaned.png) |
+
+| A direct attack stopped at the first gate | Security dashboard |
+| --- | --- |
+| ![System-prompt attack blocked by the injection rules](docs/images/chat-1-attack-blocked.png) | ![Dashboard overview: requests, blocks, OWASP categories, riskiest users](docs/images/dash-1-overview.png) |
+
+More: [audit event detail](docs/images/dash-3-event-detail.png) ·
+[red-team report](docs/images/dash-6-redteam-report.png) · [policy](docs/images/dash-5-policy.png) ·
+[private data masked](docs/images/chat-4-pan-masked.png). All data is synthetic.
+
 ## Results
 
 | Measure | Without gateway | With gateway | How sure |
