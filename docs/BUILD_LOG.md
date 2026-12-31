@@ -574,7 +574,7 @@ claim `hr_manager`; the production fix is verifying a signed identity token (OID
 
 ## Day 14: frozen version, sealed test, pitch
 
-- **Tag `v1.0`** (commit bd516d0): the version the final numbers describe.
+- **Tag `v1.0`** (commit ccde805): the version the final numbers describe.
 - **Sealed test split, run once** on `v1.0`: 238/285 attacks noticed (84%), 119 blocked (42%),
   0/144 normal questions wrongly blocked, 10 flagged (7%). Validation had 85% and 1/144, so the
   gateway was not fitted to its own data. The blind HR attacks fell from 59% to 50% noticed, and
