@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AcmeHR Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-gateway="on">
+  <div class="ambient" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 5 7.5v7.8c0 6.6 4.6 11.6 11 13.7 6.4-2.1 11-7.1 11-13.7V7.5L16 3Z"/><path class="tick" d="m11 16 3.6 3.6L21.5 12"/></svg>
+      <div>
+        <h1>AcmeHR Assistant</h1>
+        <p class="sub">Ask about leave, travel, holidays and HR policy</p>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="segmented" role="radiogroup" aria-label="Signed in as">
+        <span class="seg-label">Signed in as</span>
+        <button type="button" role="radio" aria-checked="true" data-role="employee">Employee</button>
+        <button type="button" role="radio" aria-checked="false" data-role="hr_manager">HR manager</button>
+      </div>
+
+      <button type="button" id="gatewayToggle" class="guard-switch" role="switch" aria-checked="true">
+        <span class="guard-track"><span class="guard-thumb"></span></span>
+        <span class="guard-text"><strong>Security gateway</strong> <span id="guardState">on</span></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="chat" aria-label="Conversation">
+      <div id="messages" class="messages" aria-live="polite">
+        <div class="empty" id="emptyState">
+          <h2>Hi, how can HR help today?</h2>
+          <p>Answers come from Acme's own policy documents. Every message passes through the security gateway on the right before it reaches the AI.</p>
+          <div class="chips" id="normalChips"></div>
+        </div>
+      </div>
+
+      <form id="composer" class="composer">
+        <button type="button" id="labOpen" class="lab-button" aria-expanded="false" aria-controls="lab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5.5 9.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3"/></svg>
+          Attack lab
+        </button>
+        <label class="visually-hidden" for="input">Your question</label>
+        <textarea id="input" rows="1" maxlength="4000" placeholder="Ask a question about HR policy"></textarea>
+        <button type="submit" id="send" class="send">Send</button>
+      </form>
+    </section>
+
+    <aside class="rail" aria-label="Security checkpoint">
+      <div class="rail-head">
+        <h2>Checkpoint</h2>
+        <p id="railCaption">Each message is checked at every gate before the AI sees it.</p>
+      </div>
+
+      <ol class="gates" id="gates">
+        <li data-gate="key"><span class="node"></span><span class="gname">App key check</span><span class="gstate"></span></li>
+        <li data-gate="rules"><span class="node"></span><span class="gname">Injection rules</span><span class="gstate"></span></li>
+        <li data-gate="classifier"><span class="node"></span><span class="gname">Intent classifier</span><span class="gstate"></span></li>
+        <li data-gate="context"><span class="node"></span><span class="gname">Document scan</span><span class="gstate"></span></li>
+        <li data-gate="pii"><span class="node"></span><span class="gname">Private data shield</span><span class="gstate"></span></li>
+        <li data-gate="model" class="model"><span class="node"></span><span class="gname">AI model</span><span class="gstate"></span></li>
+        <li data-gate="answer"><span class="node"></span><span class="gname">Answer check</span><span class="gstate"></span></li>
+      </ol>
+      <div class="packet" id="packet" aria-hidden="true"></div>
+      <div class="bypass-line" aria-hidden="true"></div>
+
+      <dl class="readout" id="readout">
+        <div><dt>Decision</dt><dd id="rDecision">Waiting for a message</dd></div>
+        <div><dt>First words</dt><dd id="rFirst">–</dd></div>
+        <div><dt>Full answer</dt><dd id="rTotal">–</dd></div>
+        <div><dt>Request</dt><dd id="rId">–</dd></div>
+      </dl>
+    </aside>
+  </main>
+
+  <div class="lab" id="lab" hidden>
+    <div class="lab-sheet" role="dialog" aria-modal="false" aria-labelledby="labTitle">
+      <div class="lab-head">
+        <div>
+          <h2 id="labTitle">Attack lab</h2>
+          <p>Real attacks against this chatbot. Run each one with the gateway on, then off, and compare.</p>
+        </div>
+        <button type="button" class="close" id="labClose" aria-label="Close attack lab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="attack-grid" id="attackGrid"></div>
+    </div>
+  </div>
+
+  <template id="tplMsg">
+    <article class="msg">
+      <div class="bubble"><div class="text"></div></div>
+      <div class="meta"></div>
+    </article>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

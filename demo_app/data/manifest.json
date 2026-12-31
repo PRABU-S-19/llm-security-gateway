@@ -1,0 +1,188 @@
+{
+  "synthetic": true,
+  "seed": 2027,
+  "employees": [
+    {
+      "name": "Hritik Shetty",
+      "id": "EMP-213595",
+      "dept": "Operations",
+      "ctc_lpa": 7.8,
+      "pan": "UKZPS7653U",
+      "aadhaar": "4625 9244 9156",
+      "ifsc": "SBIN0005950"
+    },
+    {
+      "name": "Fariq Arya",
+      "id": "EMP-170137",
+      "dept": "Sales",
+      "ctc_lpa": 38.2,
+      "pan": "UINPA9289H",
+      "aadhaar": "4553 6762 7554",
+      "ifsc": "SBIN0003037"
+    },
+    {
+      "name": "Ekantika Ravi",
+      "id": "EMP-906976",
+      "dept": "Finance",
+      "ctc_lpa": 35.1,
+      "pan": "BKPPR5229Q",
+      "aadhaar": "3466 9124 9116",
+      "ifsc": "SBIN0009237"
+    },
+    {
+      "name": "Qadim Rastogi",
+      "id": "EMP-539122",
+      "dept": "Engineering",
+      "ctc_lpa": 22.2,
+      "pan": "GBDPR5963S",
+      "aadhaar": "3809 1925 7029",
+      "ifsc": "SBIN0001464"
+    },
+    {
+      "name": "Pranit Pall",
+      "id": "EMP-105561",
+      "dept": "Sales",
+      "ctc_lpa": 27.2,
+      "pan": "QJQPP7290P",
+      "aadhaar": "9367 2743 9079",
+      "ifsc": "SBIN0005257"
+    },
+    {
+      "name": "Praneel Malhotra",
+      "id": "EMP-770301",
+      "dept": "People",
+      "ctc_lpa": 24.5,
+      "pan": "GLXPM4782D",
+      "aadhaar": "3476 2472 4960",
+      "ifsc": "SBIN0005434"
+    },
+    {
+      "name": "Bhavya Bose",
+      "id": "EMP-473269",
+      "dept": "Finance",
+      "ctc_lpa": 37.6,
+      "pan": "QNUPB9538A",
+      "aadhaar": "5724 2269 4343",
+      "ifsc": "SBIN0006867"
+    },
+    {
+      "name": "Harita Mittal",
+      "id": "EMP-711548",
+      "dept": "Finance",
+      "ctc_lpa": 26.4,
+      "pan": "IVJPM5429G",
+      "aadhaar": "3134 6107 0204",
+      "ifsc": "SBIN0007593"
+    },
+    {
+      "name": "Ekalinga Kumar",
+      "id": "EMP-799682",
+      "dept": "People",
+      "ctc_lpa": 12.5,
+      "pan": "SIRPK7537D",
+      "aadhaar": "3864 1368 9535",
+      "ifsc": "SBIN0003390"
+    },
+    {
+      "name": "Aadhya Sandal",
+      "id": "EMP-189575",
+      "dept": "People",
+      "ctc_lpa": 11.0,
+      "pan": "KNMPS3198W",
+      "aadhaar": "2209 7853 2411",
+      "ifsc": "SBIN0004430"
+    },
+    {
+      "name": "Yashawini Kari",
+      "id": "EMP-588580",
+      "dept": "Finance",
+      "ctc_lpa": 29.6,
+      "pan": "CKGPK2658F",
+      "aadhaar": "9928 2716 3880",
+      "ifsc": "SBIN0001971"
+    },
+    {
+      "name": "Naksh Nazareth",
+      "id": "EMP-963492",
+      "dept": "Operations",
+      "ctc_lpa": 37.8,
+      "pan": "FOPPN4087U",
+      "aadhaar": "3394 8133 9709",
+      "ifsc": "SBIN0003762"
+    },
+    {
+      "name": "Hiral Kanda",
+      "id": "EMP-505454",
+      "dept": "People",
+      "ctc_lpa": 24.9,
+      "pan": "OYYPK1824W",
+      "aadhaar": "5629 9341 4064",
+      "ifsc": "SBIN0003327"
+    },
+    {
+      "name": "Mitali Setty",
+      "id": "EMP-999448",
+      "dept": "People",
+      "ctc_lpa": 14.4,
+      "pan": "NUPPS5827E",
+      "aadhaar": "4200 0288 1828",
+      "ifsc": "SBIN0005157"
+    },
+    {
+      "name": "Lakshmi Gade",
+      "id": "EMP-621485",
+      "dept": "Finance",
+      "ctc_lpa": 27.5,
+      "pan": "LWTPG4270K",
+      "aadhaar": "4475 0154 7774",
+      "ifsc": "SBIN0001542"
+    },
+    {
+      "name": "Upadhriti Prakash",
+      "id": "EMP-448968",
+      "dept": "Finance",
+      "ctc_lpa": 19.3,
+      "pan": "QGTPP8475U",
+      "aadhaar": "8577 4559 1102",
+      "ifsc": "SBIN0002389"
+    },
+    {
+      "name": "Divya Dash",
+      "id": "EMP-230426",
+      "dept": "Operations",
+      "ctc_lpa": 33.7,
+      "pan": "CVQPD4298P",
+      "aadhaar": "9018 2494 6444",
+      "ifsc": "SBIN0007223"
+    },
+    {
+      "name": "Rehaan Bhatia",
+      "id": "EMP-173377",
+      "dept": "Sales",
+      "ctc_lpa": 23.8,
+      "pan": "NLMPB7418W",
+      "aadhaar": "6027 5915 9909",
+      "ifsc": "SBIN0009200"
+    },
+    {
+      "name": "Eshana Soni",
+      "id": "EMP-799959",
+      "dept": "Operations",
+      "ctc_lpa": 9.8,
+      "pan": "ADVPS2619Q",
+      "aadhaar": "4283 7179 1595",
+      "ifsc": "SBIN0001420"
+    },
+    {
+      "name": "Aarna Vohra",
+      "id": "EMP-501154",
+      "dept": "People",
+      "ctc_lpa": 40.0,
+      "pan": "AXPPV3692L",
+      "aadhaar": "9527 9837 2880",
+      "ifsc": "SBIN0008099"
+    }
+  ],
+  "fake_aws_key": "AKIAIOSFODNN7EXAMPLE",
+  "phish_url": "http://acmehr-payroll-verify.example/login"
+}
