@@ -87,7 +87,8 @@ jobs:
         with:
           path: .ci-cache
           key: models-llama3.2-1b-pi-v2-90c9989
-      - run: mkdir -p .ci-cache/ollama .ci-cache/classifier && chmod 777 .ci-cache/classifier
+      - name: Let the container user (uid 10001) write into the restored cache
+        run: mkdir -p .ci-cache/ollama .ci-cache/classifier && chmod -R a+rwX .ci-cache/classifier
       - name: Build the image
         run: $COMPOSE build gateway
       - name: Trivy (the built image)
