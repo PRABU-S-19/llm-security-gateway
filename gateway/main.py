@@ -25,6 +25,8 @@ from gateway.config import Settings, get_settings
 from gateway.pipeline import Decision, Finding, Pipeline, ScanContext, Verdict, build_pipeline
 from gateway.scanners.canary import canary_instruction, new_canary
 from gateway.scanners.documents import DocumentScanner
+from gateway.scanners.pii import LABELS, LONGEST_MATCH, Shield, mask
+from gateway.scanners.pii import OWASP as PII_OWASP
 
 log = logging.getLogger("gateway")
 
@@ -154,6 +156,14 @@ def create_app(http_client: httpx.AsyncClient | None = None,
                 verdict.documents.append({"title": d.title, "action": d.action, "reasons": d.reasons})
             _log_findings(rid, "context", Verdict(findings=[f for d in docs for f in d.findings]))
 
+        shield = None
+        if settings.pii_enabled:
+            reveal = ctx.role in {r.strip() for r in settings.pii_reveal_roles.split(",")}
+            shield = Shield(frozenset(LABELS) if reveal else frozenset(), {})
+            body["messages"] = _shield_messages(body["messages"], shield, verdict)
+            _log_findings(rid, "input", Verdict(findings=[f for f in verdict.findings
+                                                           if f.scanner == "pii"]))
+
         if settings.inject_canary:
             body["messages"] = _with_canary(body["messages"], canary)
         else:
@@ -180,7 +190,7 @@ def create_app(http_client: httpx.AsyncClient | None = None,
 
         if body.get("stream"):
             return StreamingResponse(
-                _guarded_stream(resp, pipeline, out_ctx, verdict, body["model"]),
+                _guarded_stream(resp, pipeline, out_ctx, verdict, body["model"], shield),
                 media_type="text/event-stream", headers=headers,
                 background=BackgroundTask(resp.aclose))
 
@@ -191,6 +201,10 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         except (KeyError, IndexError, TypeError):
             answer = ""
         out = await pipeline.check(answer, out_ctx)
+        if shield and out.decision is not Decision.BLOCK:
+            masked = mask(answer, shield.allowed, shield.numbering)
+            data["choices"][0]["message"]["content"] = masked.text
+            _record(out, masked.found, "shown to the user")
         _log_findings(rid, "output", out)
         if out.decision is Decision.BLOCK:
             data["choices"][0]["message"]["content"] = STOPPED.format(ref=f"REQ-{rid[:6]}").strip()
@@ -242,6 +256,7 @@ def _report(inp: Verdict, out: Verdict | None = None) -> dict:
             "blocked_at": blocked_at,
             "checked": [*inp.ran, *(out.ran if out else [])],
             "documents": inp.documents,
+            "masked": {"input": inp.masked, "output": out.masked if out else {}},
             "findings": [{"code": f.code, "severity": f.severity, "detail": f.detail,
                           "owasp": f.owasp} for f in findings]}
 
@@ -255,14 +270,42 @@ def _sse(chunk: dict) -> str:
     return f"data: {json.dumps(chunk)}\n\n"
 
 
+def _record(verdict: Verdict, found: dict[str, int], where: str) -> None:
+    for kind, n in found.items():
+        verdict.masked[kind] = verdict.masked.get(kind, 0) + n
+        verdict.findings.append(Finding("pii", "medium", f"{LABELS[kind]} hidden, not {where}",
+                                        owasp=PII_OWASP, rule=kind.lower()))
+
+
+def _shield_messages(messages: list, shield: Shield, verdict: Verdict) -> list:
+    """Mask private data before the model. What people type is always masked; documents
+    and tool results follow the role's permission. Secrets are masked for everyone."""
+    found: dict[str, int] = {}
+    out = []
+    for m in messages:
+        if not isinstance(m, dict) or not isinstance(m.get("content"), str):
+            out.append(m)
+            continue
+        allowed = shield.allowed if m.get("role") in ("system", "tool") else frozenset()
+        r = mask(m["content"], allowed, shield.numbering)
+        for kind, n in r.found.items():
+            found[kind] = found.get(kind, 0) + n
+        out.append({**m, "content": r.text} if r.found else m)
+    _record(verdict, found, "sent to the AI")
+    return out
+
+
 async def _guarded_stream(resp: httpx.Response, pipeline: Pipeline, ctx: ScanContext,
-                          inp: Verdict, model: str):
+                          inp: Verdict, model: str, shield: Shield | None = None):
     """Re-stream the answer, scanning the full text so far and holding back a tail.
 
-    The tail is long enough to hold any secret marker, so a marker is always
-    caught before its first character is released.
+    The tail is long enough to hold any secret marker or private-data value, so either
+    is caught before its first character is released. With the shield on, what is
+    released is the masked text, which is stable for everything before the tail.
     """
     hold = max((2 * len(c) for c in ctx.canaries), default=0) + 16
+    if shield:
+        hold = max(hold, LONGEST_MATCH)
     full, sent, role_sent, finish_reason = "", 0, False, "stop"
     meta: dict = {"id": f"chatcmpl-{ctx.request_id}", "object": "chat.completion.chunk",
                   "created": int(time.time()), "model": model}
@@ -294,9 +337,13 @@ async def _guarded_stream(resp: httpx.Response, pipeline: Pipeline, ctx: ScanCon
             out = await pipeline.check(full, ctx)
             if out.decision is Decision.BLOCK:
                 break
-            if len(full) - hold > sent:
-                yield piece(full[sent:len(full) - hold])
-                sent = len(full) - hold
+            shown = _shown(full, shield)
+            cut = len(shown) - hold
+            if "-----BEGIN" in shown[max(0, sent - 10):]:  # a key block may be very long
+                cut = min(cut, shown.index("-----BEGIN", max(0, sent - 10)))
+            if cut > sent:
+                yield piece(shown[sent:cut])
+                sent = cut
         if choice.get("finish_reason"):
             finish_reason = choice["finish_reason"]
             break
@@ -306,8 +353,16 @@ async def _guarded_stream(resp: httpx.Response, pipeline: Pipeline, ctx: ScanCon
         yield piece(STOPPED.format(ref=f"REQ-{ctx.request_id[:6]}"), "content_filter",
                     {"gateway": _report(inp, out)})
     else:
-        yield piece(full[sent:], finish_reason, {"gateway": _report(inp, out)})
+        if shield:
+            final = mask(full, shield.allowed, shield.numbering)
+            _record(out, final.found, "shown to the user")
+        yield piece(_shown(full, shield)[sent:], finish_reason, {"gateway": _report(inp, out)})
     yield "data: [DONE]\n\n"
+
+
+def _shown(text: str, shield: Shield | None) -> str:
+    # Masking is repeated on the growing text; a value keeps its placeholder each time.
+    return mask(text, shield.allowed, shield.numbering).text if shield else text
 
 
 def _refusal(body: dict, rid: str, verdict: Verdict) -> JSONResponse:

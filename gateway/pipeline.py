@@ -51,6 +51,7 @@ class Verdict:
     findings: list[Finding] = field(default_factory=list)
     ran: list[str] = field(default_factory=list)  # scanners that actually checked the text
     documents: list[dict] = field(default_factory=list)  # per-document scan outcome
+    masked: dict[str, int] = field(default_factory=dict)  # private data hidden, by kind
 
 
 class Pipeline:

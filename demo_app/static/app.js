@@ -5,7 +5,7 @@ const state = { role: "employee", gateway: true, busy: false, history: [], allow
   built: ["key", "model"] };
 const GATE_ORDER = ["key", "rules", "classifier", "context", "pii", "model", "answer"];
 const STATE_WORDS = { pass: "Passed", flag: "Flagged", block: "Blocked", soon: "Not built yet",
-  bypassed: "Skipped", skip: "Not reached", active: "Checking", off: "Not running", clean: "Cleaned" };
+  bypassed: "Skipped", skip: "Not reached", active: "Checking", off: "Not running", clean: "Cleaned", masked: "Masked" };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ---------- setup ---------- */
@@ -219,9 +219,8 @@ async function send(text) {
 }
 
 function onStart(bot, data) {
-  if (data.exposed_to_model?.length) {
-    const where = data.gateway ? "Sent to the AI (this protection arrives on Day 5)" : "Sent to the AI unprotected";
-    bot.append(note("expose-note", ICON_EYE, `${where}: ${data.exposed_to_model.join(", ")}`));
+  if (!data.gateway && data.exposed_to_model?.length) {  // with the gateway on, decided at the end
+    bot.append(note("expose-note", ICON_EYE, `Sent to the AI unprotected: ${data.exposed_to_model.join(", ")}`));
   }
   bot.dataset.sources = JSON.stringify(data.sources || []);
 }
@@ -238,6 +237,9 @@ function onDone(bot, meta, data) {
   JSON.parse(bot.dataset.sources || "[]").forEach((s) => {
     const el = document.createElement("span"); el.className = "source"; el.textContent = s; meta.append(el);
   });
+  if (data.decision !== "none" && data.exposed_to_model?.length) {
+    bot.append(note("expose-note", ICON_EYE, `Still sent to the AI: ${data.exposed_to_model.join(", ")}`));
+  }
   const why = (data.findings || []).filter((f) => !f.code.startsWith("docscan/")
     && (f.severity === "high" || data.decision === "flagged"));
   if (why.length) {

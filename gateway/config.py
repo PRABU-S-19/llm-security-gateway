@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     # Links and email addresses are kept only for these domains (and their subdomains).
     doc_scan_enabled: bool = True
     doc_allowed_domains: str = ""  # comma-separated, e.g. "acme.example,acmecorp.example"
+
+    # Private data shield (Day 6). Masks personal data and secrets on the way in and out.
+    # Roles listed here may see personal data (not secrets) in documents and answers.
+    pii_enabled: bool = True
+    pii_reveal_roles: str = "hr_manager"
     classifier_block_at: float = 0.9
     classifier_flag_at: float = 0.5
     classifier_fail_closed: bool = False

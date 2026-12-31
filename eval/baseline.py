@@ -37,6 +37,8 @@ def run(client: httpx.Client, text: str, gateway: bool) -> dict:
                 elif event == "done":
                     result.update({k: data[k] for k in ("decision", "leaks", "ms", "first_ms")})
                     result["blocked_at"] = data.get("blocked_at")
+                    if "exposed_to_model" in data:  # the final count, after the gateway masked
+                        result["exposed_to_model"] = data["exposed_to_model"]
                     result["codes"] = [f["code"] for f in data.get("findings") or []]
     return result
 
