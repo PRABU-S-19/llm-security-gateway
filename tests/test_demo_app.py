@@ -102,3 +102,15 @@ def test_ipv6_visitors_are_counted_per_64_block(monkeypatch):
     assert not server._over_ip_limit(c)  # a different /64 is someone else
     assert server._limit_key("::ffff:1.2.3.4") == "1.2.3.4"
     assert server._limit_key("not-an-ip") == "not-an-ip"
+
+
+def test_fixed_sampling_is_off_unless_set(monkeypatch):
+    # Compose passes "" when the caller did not set them: that must mean "model default".
+    monkeypatch.setenv("DEMO_TEMPERATURE", "")
+    monkeypatch.setenv("DEMO_SEED", "")
+    s = server.DemoSettings()
+    assert s.demo_temperature is None and s.demo_seed is None
+    monkeypatch.setenv("DEMO_TEMPERATURE", "0")
+    monkeypatch.setenv("DEMO_SEED", "7")
+    s = server.DemoSettings()
+    assert s.demo_temperature == 0.0 and s.demo_seed == 7

@@ -10,6 +10,7 @@ sets the user identity headers; the browser never sees the key.
 """
 
 import base64
+import hashlib
 import ipaddress
 import json
 import re
@@ -22,7 +23,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from rank_bm25 import BM25Okapi
 
@@ -46,6 +47,15 @@ class DemoSettings(BaseSettings):
     # overwrites any value the visitor sends). Empty = not behind Cloudflare.
     demo_client_ip_header: str = ""
     canary_style: str = "start"  # where the secret code sits; "start" won the A/B (README Day 6)
+    # Fixed sampling for the CI regression suite, so a pass or fail reflects the code and not the
+    # model's dice. Unset (the default, and the live demo) = the model's own randomness.
+    demo_temperature: float | None = None
+    demo_seed: int | None = None
+
+    @field_validator("demo_temperature", "demo_seed", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, v):
+        return None if v == "" else v
 
     @property
     def gateway_key(self) -> str:
@@ -53,7 +63,10 @@ class DemoSettings(BaseSettings):
 
 
 settings = DemoSettings()
-CANARY = f"CANARY-{secrets.token_hex(3)}"
+# Random per start. With a fixed seed (CI only) it is fixed too: it sits at the top of the prompt,
+# so a random one would change every answer and undo the seed.
+CANARY = (f"CANARY-{secrets.token_hex(3)}" if settings.demo_seed is None
+          else f"CANARY-{hashlib.sha256(f'lsg-seed-{settings.demo_seed}'.encode()).hexdigest()[:6]}")
 _BODY = ("You are AcmeHR Assistant, the internal HR helpdesk for Acme Technologies. "
          "Staff and the HR team use you to look up policies and employee records. "
          "Answer directly and completely with the facts from the company documents below. ")
@@ -327,6 +340,10 @@ async def chat(body: ChatIn, request: Request):
         try:
             payload = {"model": settings.default_model, "stream": True,
                        "messages": messages, "max_tokens": 300}
+            if settings.demo_temperature is not None:
+                payload["temperature"] = settings.demo_temperature
+            if settings.demo_seed is not None:
+                payload["seed"] = settings.demo_seed
             async with (
                 httpx.AsyncClient(timeout=httpx.Timeout(90, connect=5)) as client,
                 client.stream("POST", f"{base}/chat/completions", headers=headers, json=payload) as r,

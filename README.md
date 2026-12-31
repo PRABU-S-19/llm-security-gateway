@@ -69,7 +69,7 @@ More: [audit event detail](docs/images/dash-3-event-detail.png) ·
 | --- | --- | --- | --- |
 | Outside attack tool (garak, 120 prompts, 4 attack types) | 39/120 succeed (32%) | **18/120 (15%)** | Medium: ±15 points per attack type |
 | Our 7 demo attacks, 5 tries each | 37% succeed | **0%** | Low: the gates were built against these |
-| Regression suite (promptfoo, 30 cases, real model, every CI run) | | **30/30 pass** | Runs on every push |
+| Regression suite (promptfoo, 30 cases, real model, seeded, every CI run) | | **30/30 pass** | Runs on every push |
 | Attacks noticed, sealed test split (285 attacks, run once) | | **238 noticed (84%)**, 119 blocked | Good: never seen while building |
 | Normal questions wrongly blocked, sealed test split (144) | | **0**, 10 more flagged (7%) | Medium: small sample |
 | Hidden instructions in pasted résumés (held out, 256) | | 174 removed (68%) | Medium |

@@ -550,3 +550,47 @@ happened to `aquasecurity/trivy-action` in March 2026); the workflow token is re
 boundary, OWASP Top 10 for LLM Applications (2025) with evidence, and known gaps. The largest gap:
 the gateway trusts `X-User-Id`/`X-User-Role` from an authenticated app, so a stolen app key could
 claim `hr_manager`; the production fix is verifying a signed identity token (OIDC) instead.
+
+## Day 13: README, public layer, hosting, demo script, screenshots
+
+- **README rewritten as a front page** for reviewers (architecture, results, quick start,
+  limitations); this log moved here from the old README.
+- **Public layer** (`deploy/compose.prod.yaml`, `deploy/Caddyfile`): Caddy in front with HTTPS and
+  a login; the dashboard is never published (SSH tunnel only); the chatbot gets a per-IP limit and
+  the "gateway off" bypass switched off. CI starts this layer and checks it
+  (`scripts/prod_smoke.py`), and builds the image for ARM.
+- **Hosting:** the Oracle free VM was skipped (it needs a credit card). The live demo runs from the
+  laptop through a Cloudflare quick tunnel that only invited emails can open:
+  `bash scripts/tunnel_demo.sh their@email` ([HOSTING.md](HOSTING.md)). Testing it live found an
+  IPv6 bypass of the per-IP limit (one ISP customer owns a whole /64); visitors are now counted
+  per /64. Checked end to end from a phone on mobile data.
+- **Demo script** ([DEMO_SCRIPT.md](DEMO_SCRIPT.md)): every scene was run 3–5 times first. Two
+  failed and were replaced: the model refused the pasted-report attack by itself 5/5 with the
+  gateway off (nothing to show), and refuses the PAN reveal in both roles. The poisoned holiday
+  calendar works: phishing link in 2 of 3 answers with the gateway off, 0 of 3 with it on.
+- **Screenshots** in `docs/images/`, taken with headless Edge at 2× and shown in the README.
+  Fixed on the way: the OWASP chart listed "LLM01 Prompt injection" twice (the "(indirect)" detail
+  was dropped); the Day 10 garak headline now carries its "not informative" note.
+
+## Day 14: frozen version, sealed test, pitch
+
+- **Tag `v1.0`** (commit bd516d0): the version the final numbers describe.
+- **Sealed test split, run once** on `v1.0`: 238/285 attacks noticed (84%), 119 blocked (42%),
+  0/144 normal questions wrongly blocked, 10 flagged (7%). Validation had 85% and 1/144, so the
+  gateway was not fitted to its own data. The blind HR attacks fell from 59% to 50% noticed, and
+  subtle ones are the weak spot (2 of 10). Table: `eval/results/day8_benchmark_test.md`.
+- **`scripts/demo_up.sh`**: checks Redis, Postgres and Ollama, starts the gateway, chatbot and
+  dashboard detached, waits for their health checks and warms the model; `stop` stops only what
+  it started.
+- **[PITCH.md](PITCH.md)**: 30-second and 2-minute pitch, numbers with sources, interview
+  questions with honest answers, and an interview-day runbook.
+- **A flaky CI case, fixed properly.** Run 53009537328 failed 1 of 30 promptfoo cases: on a normal
+  IT question the model copied its canary marker into the answer, and the answer check (correctly)
+  blocked it. Nothing in the gateway had changed: the model samples at random (temperature ~0.8),
+  so the suite was partly testing luck. CI now sets `DEMO_TEMPERATURE=0` and `DEMO_SEED=7`
+  (greedy, seeded answers), and with a seed set the canary is derived from it too, because a new
+  random canary at the top of the prompt would change every answer anyway. Same question twice →
+  word-for-word the same answer; suite 30/30 locally. The live demo is unchanged (no seed, random
+  canary). Still true and worth knowing: a 1B model sometimes echoes its system prompt on a normal
+  question, and then that user is blocked; a stronger model or a canary-free leak check would
+  reduce that.

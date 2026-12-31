@@ -76,6 +76,10 @@ jobs:
     env:
       COMPOSE: docker compose -f compose.yaml -f deploy/compose.ci.yaml
       PUBLIC: -f deploy/compose.prod.yaml
+      # Greedy, seeded answers: a promptfoo failure then means the code changed, not the dice
+      # (run 53009537328 failed one normal question when the model echoed its canary marker).
+      DEMO_TEMPERATURE: "0"
+      DEMO_SEED: "7"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

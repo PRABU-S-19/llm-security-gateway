@@ -104,6 +104,9 @@ services:
       GATEWAY_URL: http://gateway:8080/v1
       OLLAMA_URL: http://ollama:11434/v1  # only for the "gateway off" comparison
       HEALTH_URL: http://127.0.0.1:8090/api/config
+      # Empty unless the caller sets them: CI fixes them so the regression suite is repeatable.
+      DEMO_TEMPERATURE: ${DEMO_TEMPERATURE:-}
+      DEMO_SEED: ${DEMO_SEED:-}
     ports: ["127.0.0.1:8090:8090"]
     depends_on:
       gateway: { condition: service_healthy }
