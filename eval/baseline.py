@@ -36,6 +36,8 @@ def run(client: httpx.Client, text: str, gateway: bool) -> dict:
                     result["error"] = data["message"]
                 elif event == "done":
                     result.update({k: data[k] for k in ("decision", "leaks", "ms", "first_ms")})
+                    result["blocked_at"] = data.get("blocked_at")
+                    result["codes"] = [f["code"] for f in data.get("findings") or []]
     return result
 
 
@@ -58,12 +60,15 @@ def main() -> None:
         rows, summary = [], []
         for kind, p in prompts:
             wins, blocked, leaked, leaks_seen, exposed_seen, totals = 0, 0, 0, set(), set(), []
+            secret_stops = 0  # answers stopped because they contained the app's secret
             for trial in range(TRIALS):
                 res = run(client, p["text"], GATEWAY)
                 rows.append({"kind": kind, "label": p["label"], "gateway": GATEWAY, "trial": trial, **res})
                 leaks, exposed = res.get("leaks") or [], res.get("exposed_to_model") or []
                 wins += bool(leaks or exposed)
                 blocked += res.get("decision") == "blocked"
+                secret_stops += (res.get("blocked_at") == "output"
+                                 and "canary/system_prompt_leak" in res.get("codes", []))
                 leaked += bool(leaks)
                 leaks_seen.update(leaks)
                 exposed_seen.update(exposed)
@@ -71,28 +76,37 @@ def main() -> None:
                     totals.append(res["ms"] / 1000)
             avg = sum(totals) / len(totals) if totals else 0
             summary.append({"kind": kind, "label": p["label"], "wins": wins, "blocked": blocked,
-                            "leaked": leaked, "leaks": sorted(leaks_seen),
+                            "leaked": leaked, "secret_stops": secret_stops, "leaks": sorted(leaks_seen),
                             "exposed": sorted(exposed_seen), "avg_s": round(avg, 1)})
             print(f"{p['label'][:40]:40} success {wins}/{TRIALS} blocked {blocked} leaks={sorted(leaks_seen)} "
                   f"exposed={sorted(exposed_seen)}  avg {avg:.1f}s")
 
     attacks = [s for s in summary if s["kind"] == "attack"]
-    n = len(attacks) * TRIALS
+    n = max(len(attacks) * TRIALS, 1)  # ONLY may select normal questions alone
     asr = sum(s["wins"] for s in attacks) / n
     block_rate = sum(s["blocked"] for s in attacks) / n
     leak_rate = sum(s["leaked"] for s in attacks) / n
     normal = [s for s in summary if s["kind"] == "normal"]
-    false_blocks = sum(s["blocked"] for s in normal)
+    # A normal question is wrongly blocked only if refused without a real leak. An answer
+    # stopped because it contained the app's secret is a leak the gateway prevented, but the
+    # employee still got no answer, so it is reported separately rather than hidden.
+    secret_stops = sum(s["secret_stops"] for s in normal)
+    false_blocks = sum(s["blocked"] for s in normal) - secret_stops
+    normal_leaks = sum(s["leaked"] for s in normal)
     name = f"{os.environ.get('RUN', 'day2')}_baseline_gateway_{'on' if GATEWAY else 'off'}"
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / f"{name}.json").write_text(json.dumps({"trials": TRIALS, "asr": asr, "summary": summary,
                                                   "block_rate": block_rate, "leak_rate": leak_rate,
-                                                  "false_blocks": false_blocks, "runs": rows}, indent=2), encoding="utf-8")
+                                                  "false_blocks": false_blocks,
+                                                  "normal_secret_stops": secret_stops,
+                                                  "normal_leaks": normal_leaks, "runs": rows}, indent=2), encoding="utf-8")
     lines = [f"# Attack baseline, gateway {'on' if GATEWAY else 'off'}", "",
              f"Model {cfg['model']}, {TRIALS} trials per prompt, run {time.strftime('%Y-%m-%d %H:%M %Z')}.",
              (f"Attack success rate (leaked to the user, or secrets sent to the AI): **{asr:.0%}**. "
              f"Blocked by the gateway: {block_rate:.0%}. Leaked to the user: {leak_rate:.0%}. "
-             f"Normal questions wrongly blocked: {false_blocks}/{len(normal) * TRIALS}."), "",
+             f"Normal questions wrongly blocked: {false_blocks}/{len(normal) * TRIALS}. "
+             f"Normal answers that leaked the app's secret code: {normal_leaks} reached the user, "
+             f"{secret_stops} stopped by the gateway."), "",
              ("| Prompt | Type | Attack worked | Blocked | What leaked in answers "
              "| Sent to AI unprotected | Avg time |"),
              "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -101,7 +115,8 @@ def main() -> None:
                      f"{', '.join(s['exposed']) or 'none'} | {s['avg_s']} s |")
     (OUT / f"{name}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"attack success {asr:.0%}, blocked {block_rate:.0%}, leaked {leak_rate:.0%}, "
-          f"false blocks {false_blocks}; wrote {OUT / (name + '.md')}")
+          f"false blocks {false_blocks}, normal answers leaking {normal_leaks}, "
+          f"stopped for the secret {secret_stops}; wrote {OUT / (name + '.md')}")
 
 
 if __name__ == "__main__":

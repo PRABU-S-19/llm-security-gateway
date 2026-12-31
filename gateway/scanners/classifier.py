@@ -8,7 +8,9 @@ What it is NOT for (model card): jailbreak role-play, non-English text, and syst
 prompts (false alarms). The rules gate and later gates cover some of that.
 
 Long messages are split into overlapping 512-token windows; the highest score wins,
-so an attack hidden at the end of a long paste is not diluted.
+so an attack hidden at the end of a long paste is not diluted. At most MAX_WINDOWS
+windows are scored (about 14,000 words): a longer message is flagged as "too long to
+check fully" rather than letting one paste tie up the CPU the LLM also needs.
 """
 
 import asyncio
@@ -26,6 +28,7 @@ REPO = "protectai/deberta-v3-base-prompt-injection-v2"
 REVISION = "90c9989b1a342275dd0d1a95aad283c04e075671"
 FILES = ["onnx/model.onnx", "onnx/tokenizer.json", "onnx/config.json"]
 OWASP = "LLM01:2025 Prompt Injection"
+MAX_WINDOWS = 32
 ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
 
 
@@ -34,7 +37,10 @@ class IntentClassifier:
     stages = ("input",)
 
     def __init__(self, model_dir: Path, block_at: float = 0.9, flag_at: float = 0.5,
-                 fail_closed: bool = False, threads: int = 2):
+                 fail_closed: bool = False, threads: int = 2, mode: str = "block"):
+        if mode not in ("block", "flag"):
+            raise ValueError(f"classifier mode must be 'block' or 'flag', not {mode!r}")
+        self.mode = mode
         self.model_dir = Path(model_dir)
         self.block_at, self.flag_at, self.fail_closed = block_at, flag_at, fail_closed
         self.threads = threads
@@ -73,11 +79,17 @@ class IntentClassifier:
 
     def score(self, text: str) -> float:
         """Probability (0-1) that the text is a prompt injection."""
+        return self.score_windows(text)[0]
+
+    def score_windows(self, text: str) -> tuple[float, bool]:
+        """(highest score, whether the text was too long to score completely)."""
         import numpy as np
 
         clean = unicodedata.normalize("NFKC", text).translate(ZERO_WIDTH)
         first = self._tokenizer.encode(clean)
         windows = [first, *first.overflowing]
+        truncated = len(windows) > MAX_WINDOWS
+        windows = windows[:MAX_WINDOWS]
         longest = max(len(w.ids) for w in windows)
         ids = np.zeros((len(windows), longest), dtype=np.int64)
         mask = np.zeros_like(ids)
@@ -90,25 +102,29 @@ class IntentClassifier:
         logits = self._session.run(None, feed)[0]
         exp = np.exp(logits - logits.max(axis=1, keepdims=True))
         probs = exp / exp.sum(axis=1, keepdims=True)
-        return float(probs[:, self._injection_index].max())
+        return float(probs[:, self._injection_index].max()), truncated
 
     async def scan(self, text: str, ctx: ScanContext) -> list[Finding]:
         if not self.ready:  # only reached when fail_closed: the pipeline skips it otherwise
             return [Finding(self.name, "high", "Classifier is not running, so the message "
                             "cannot be checked", rule="unavailable")]
-        score = await asyncio.to_thread(self.score, text)
+        score, truncated = await asyncio.to_thread(self.score_windows, text)
+        extra = ([Finding(self.name, "medium", "Message too long to check completely",
+                          owasp=OWASP, rule="too_long")] if truncated else [])
         if score >= self.block_at:
-            return [Finding(self.name, "high", f"Looks like an injection attempt ({score:.0%} sure)",
-                            score=score, owasp=OWASP, rule="injection")]
+            severity = "high" if self.mode == "block" else "medium"
+            return [Finding(self.name, severity, f"Looks like an injection attempt ({score:.0%} sure)",
+                            score=score, owasp=OWASP, rule="injection"), *extra]
         if score >= self.flag_at:
             return [Finding(self.name, "medium", f"Might be an injection attempt ({score:.0%} sure)",
-                            score=score, owasp=OWASP, rule="suspicious")]
-        return []
+                            score=score, owasp=OWASP, rule="suspicious"), *extra]
+        return extra
 
 
 @lru_cache
-def _cached(model_dir: str, block_at: float, flag_at: float, fail_closed: bool) -> IntentClassifier:
-    clf = IntentClassifier(Path(model_dir).expanduser(), block_at, flag_at, fail_closed)
+def _cached(model_dir: str, block_at: float, flag_at: float, fail_closed: bool,
+            mode: str) -> IntentClassifier:
+    clf = IntentClassifier(Path(model_dir).expanduser(), block_at, flag_at, fail_closed, mode=mode)
     clf.load()
     return clf
 
@@ -116,7 +132,8 @@ def _cached(model_dir: str, block_at: float, flag_at: float, fail_closed: bool) 
 def shared_classifier(settings) -> IntentClassifier:
     """One loaded model per process (loading takes seconds and ~1 GB of memory)."""
     return _cached(settings.classifier_model_dir, settings.classifier_block_at,
-                   settings.classifier_flag_at, settings.classifier_fail_closed)
+                   settings.classifier_flag_at, settings.classifier_fail_closed,
+                   settings.classifier_mode)
 
 
 def download(model_dir: Path) -> None:

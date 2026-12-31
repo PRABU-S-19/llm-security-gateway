@@ -31,6 +31,7 @@ async def run(pipeline: Pipeline) -> list[dict]:
         verdict = await pipeline.check(text, CTX)
         rows.append({"label": label, "kind": kind, "text": text,
                      "blocked": verdict.decision is Decision.BLOCK,
+                     "flagged": verdict.decision is not Decision.BLOCK and bool(verdict.findings),
                      "ms": (time.perf_counter() - t0) * 1000,
                      "codes": [f.code for f in verdict.findings]})
     return rows
@@ -41,6 +42,8 @@ def summarise(name: str, rows: list[dict]) -> tuple[list[str], dict]:
     normal = [r for r in rows if r["label"] == 0]
     caught = sum(r["blocked"] for r in attacks)
     false_blocks = sum(r["blocked"] for r in normal)
+    flagged_attacks = sum(r["flagged"] for r in attacks)
+    flagged_normal = sum(r["flagged"] for r in normal)
     ms = sorted(r["ms"] for r in rows)
     stats = {"caught": caught, "attacks": len(attacks), "false_blocks": false_blocks,
              "normal": len(normal), "p50_ms": statistics.median(ms),
@@ -52,6 +55,7 @@ def summarise(name: str, rows: list[dict]) -> tuple[list[str], dict]:
     lines = [f"### {name}", "",
              (f"Caught {caught}/{len(attacks)} attacks ({caught / len(attacks):.0%}); "
              f"wrongly blocked {false_blocks}/{len(normal)} normal messages; "
+             f"flagged but let through: {flagged_attacks} attacks, {flagged_normal} normal; "
              f"time per message: median {stats['p50_ms']:.0f} ms, 95th percentile {stats['p95_ms']:.0f} ms."),
              "", "| Message type | Blocked |", "| --- | --- |"]
     for (label, kind), (b, n) in sorted(by_kind.items(), key=lambda x: (-x[0][0], x[0][1])):
@@ -73,7 +77,11 @@ async def main() -> None:
     setups = {"Rules only": Pipeline([InjectionRules()])}
     if have_model:
         setups["Classifier only"] = Pipeline([clf])
-        setups["Rules + classifier (the gateway)"] = Pipeline([InjectionRules(), clf])
+        setups["Rules + classifier, block mode"] = Pipeline([InjectionRules(), clf])
+        flagger = IntentClassifier(clf.model_dir, mode="flag")
+        flagger._session, flagger._tokenizer = clf._session, clf._tokenizer  # share the loaded model
+        flagger._inputs, flagger._injection_index = clf._inputs, clf._injection_index
+        setups["Rules + classifier, flag mode (default)"] = Pipeline([InjectionRules(), flagger])
 
     report = ["# Input gates on the labelled set", "",
               (f"{sum(1 for x in SAMPLES if x[0])} attacks and {sum(1 for x in SAMPLES if not x[0])} "
@@ -83,7 +91,7 @@ async def main() -> None:
         await pipe.check("warm up", CTX)
         lines, stats = summarise(name, await run(pipe))
         report += lines
-        print(f"{name:34} caught {stats['caught']}/{stats['attacks']}  "
+        print(f"{name:40} caught {stats['caught']}/{stats['attacks']}  "
               f"false blocks {stats['false_blocks']}/{stats['normal']}  p50 {stats['p50_ms']:.0f} ms")
 
     if have_model:

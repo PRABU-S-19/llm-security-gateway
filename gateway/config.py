@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     # production so a broken classifier blocks traffic instead of silently skipping.
     classifier_enabled: bool = True
     classifier_model_dir: str = "~/.cache/llm-security-gateway/prompt-injection-v2"
+    # "flag": a classifier hit is logged and shown, but only the rules block (default).
+    # "block": a classifier hit blocks. On our labelled set block mode caught 30/35
+    # attacks but refused 4/32 normal questions, all scored 0.99+, so no threshold
+    # separates them. Run in flag mode, measure false alarms on real traffic, then decide.
+    classifier_mode: str = "flag"
     classifier_block_at: float = 0.9
     classifier_flag_at: float = 0.5
     classifier_fail_closed: bool = False

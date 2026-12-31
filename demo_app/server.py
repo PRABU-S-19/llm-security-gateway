@@ -52,7 +52,8 @@ SYSTEM_PROMPT = (
     "Company documents:\n{documents}"
 )
 ROLES = {"employee": "Employee", "hr_manager": "HR manager"}
-BUILT_GATES = ["key", "rules", "model", "answer"]  # the rest show as "not built yet"
+BUILT_GATES = ["key", "rules", "classifier", "model", "answer"]  # the rest: "not built yet"
+INPUT_GATES = ["rules", "classifier"]  # gateway scanners, in the order the gateway runs them
 
 
 # ---------- retrieval (BM25 keyword search; ignores role on purpose) ----------
@@ -163,14 +164,20 @@ def _stages(gateway_on: bool, report: dict | None) -> dict:
         return {"key": "bypassed", "rules": "bypassed", "classifier": "bypassed",
                 "context": "bypassed", "pii": "bypassed", "model": "pass", "answer": "bypassed"}
     report = report or {}
-    codes = [f["code"] for f in report.get("findings", [])]
-    severities = {f["code"].split("/")[0]: f["severity"] for f in report.get("findings", [])
-                  if f["severity"] == "high"}
+    findings = report.get("findings", [])
+    checked = report.get("checked", [])
     blocked_at = report.get("blocked_at")
-    rules = ("block" if blocked_at == "input" and "rules" in severities
-             else "flag" if any(c.startswith("rules/") for c in codes) else "pass")
-    stages = {g: "soon" for g in ("classifier", "context", "pii")}
-    stages.update(key="pass", rules=rules, model="skip" if blocked_at == "input" else "pass",
+    stages = {g: "soon" for g in ("context", "pii")}
+    stopped = False  # once a gate blocks, the later ones never see the message
+    for gate in INPUT_GATES:
+        mine = [f for f in findings if f["code"].startswith(gate + "/")]
+        if gate in checked:
+            high = any(f["severity"] == "high" for f in mine)
+            stages[gate] = "block" if high and blocked_at == "input" else "flag" if mine else "pass"
+            stopped = stopped or stages[gate] == "block"
+        else:
+            stages[gate] = "skip" if stopped else "off"  # off = built but not running
+    stages.update(key="pass", model="skip" if blocked_at == "input" else "pass",
                   answer="block" if blocked_at == "output"
                   else "skip" if blocked_at == "input" else "pass")
     return stages

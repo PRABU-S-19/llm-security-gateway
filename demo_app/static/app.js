@@ -5,7 +5,7 @@ const state = { role: "employee", gateway: true, busy: false, history: [], allow
   built: ["key", "model"] };
 const GATE_ORDER = ["key", "rules", "classifier", "context", "pii", "model", "answer"];
 const STATE_WORDS = { pass: "Passed", flag: "Flagged", block: "Blocked", soon: "Not built yet",
-  bypassed: "Skipped", skip: "Not reached", active: "Checking" };
+  bypassed: "Skipped", skip: "Not reached", active: "Checking", off: "Not running" };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ---------- setup ---------- */
@@ -130,7 +130,7 @@ async function runToModel() {
   for (const g of GATE_ORDER.slice(0, 5)) {
     packetTo(g);
     const li = gateEl(g);
-    if (li.dataset.state !== "soon") setGate(g, "active");
+    if (!["soon", "off"].includes(li.dataset.state)) setGate(g, "active");
     await wait(260);
   }
   packetTo("model"); setGate("model", "active");

@@ -1,6 +1,6 @@
 """Download the pinned classifier model (about 750 MB) for the gateway.
 
-    uv run python scripts/download_models.py
+    uv run python -m scripts.download_models
 """
 
 import logging

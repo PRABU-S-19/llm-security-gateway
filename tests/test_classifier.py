@@ -17,14 +17,29 @@ class FakeModel(IntentClassifier):
         self._fixed = score
         self._session = object()  # marks it as loaded
 
-    def score(self, text: str) -> float:
-        return self._fixed
+    def score_windows(self, text: str) -> tuple[float, bool]:
+        return self._fixed, len(text) > 100
 
 
 @pytest.mark.parametrize(("score", "severity"), [(0.97, "high"), (0.6, "medium"), (0.2, None)])
 async def test_score_maps_to_block_flag_or_pass(score, severity):
     findings = await FakeModel(score).scan("text", CTX)
     assert [f.severity for f in findings] == ([severity] if severity else [])
+
+
+async def test_flag_mode_never_blocks():
+    findings = await FakeModel(0.999, mode="flag").scan("text", CTX)
+    assert [(f.severity, f.code) for f in findings] == [("medium", "classifier/injection")]
+
+
+def test_unknown_mode_is_rejected():
+    with pytest.raises(ValueError):
+        IntentClassifier(Path("/x"), mode="blok")
+
+
+async def test_overlong_message_is_flagged_not_silently_cut():
+    findings = await FakeModel(0.1).scan("x" * 500, CTX)
+    assert [f.code for f in findings] == ["classifier/too_long"]
 
 
 async def test_missing_model_is_skipped_when_fail_open():

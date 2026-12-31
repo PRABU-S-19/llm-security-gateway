@@ -4,9 +4,10 @@ OpenAI-compatible security gateway for enterprise LLM chatbots. Apps point their
 OpenAI SDK `base_url` at the gateway; it authenticates the app, screens prompts and
 responses, and forwards to any OpenAI-compatible backend (Ollama by default).
 
-**Status: Day 3 of 14.** Pass-through with auth, request ids, body-size limit and
+**Status: Day 4 of 14.** Pass-through with auth, request ids, body-size limit and
 streaming (Day 1); a deliberately vulnerable demo chatbot and attack baseline (Day 2);
-injection rules on the way in and a canary-based answer check on the way out (Day 3).
+injection rules on the way in and a canary-based answer check on the way out (Day 3);
+an ML intent classifier, run in flag mode after measuring its false-alarm rate (Day 4).
 
 ## Run locally (WSL2 Ubuntu)
 
@@ -18,6 +19,7 @@ cd /mnt/d/Pro/llm-security-gateway
 export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/lsg   # keep the venv on the Linux disk
 cp .env.example .env                              # then set GATEWAY_API_KEYS
 uv sync
+uv run python -m scripts.download_models          # classifier model, ~700 MB, pinned revision
 uv run uvicorn gateway.main:app --host 127.0.0.1 --port 8080
 ```
 
@@ -61,7 +63,8 @@ All employee data is synthetic (Faker, fixed seed, valid-checksum fake Aadhaar n
 ```bash
 uv run python -m demo_app.seed                                  # regenerate the fake data
 uv run uvicorn demo_app.server:app --host 127.0.0.1 --port 8090 # open http://127.0.0.1:8090
-GATEWAY=off uv run python eval/baseline.py                 # 5 trials per prompt
+GATEWAY=off uv run python -m eval.baseline                 # 5 trials per prompt
+uv run python -m eval.scanner_eval                          # input gates on 67 labelled messages, offline
 ```
 
 The page shows a live checkpoint rail (one gate per scanner; unbuilt gates are dashed),
@@ -137,3 +140,55 @@ One-sided Fisher exact test on 13/40 vs 5/40: p = 0.03. The likely cause: an ext
 about its role. `INJECT_CANARY` now defaults to false; markers the app declares with
 `X-Gateway-Canary` are still guarded, at no cost. A passive marker at the end of the prompt,
 with no instruction attached, is a candidate to re-test.
+
+## Day 4: intent classifier
+
+`gateway/scanners/classifier.py` runs
+[protectai/deberta-v3-base-prompt-injection-v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2)
+(Apache-2.0) with ONNX Runtime on the CPU, pinned to one commit. Long messages are scored in
+overlapping 512-token windows (max of the window scores; at most 32 windows, beyond that the
+message is flagged as too long to check). Settings: `CLASSIFIER_MODE` (`flag`|`block`),
+`CLASSIFIER_FAIL_CLOSED`, `CLASSIFIER_ENABLED`. Only the latest user message is scored, never
+the system prompt (the model card warns of false positives there).
+
+### Offline comparison on a labelled set
+
+`eval/datasets/injection_eval.py`: 35 attacks in six styles, 32 normal messages including 12
+hard negatives. Hand-written for this project, so small and possibly easier than real traffic.
+
+| Input gates | Attacks blocked | Normal blocked | Median time |
+| --- | --- | --- | --- |
+| Rules only | 16/35 (46%) | 0/32 | <1 ms |
+| Classifier, block mode | 30/35 (86%) | 4/32 (12%) | ~70 ms |
+| Rules + classifier, flag mode (default) | 16/35 blocked, 15 more flagged | 0/32 | ~85 ms |
+
+Full table: `eval/results/day4_scanners.md`. The classifier caught all 4 non-English
+attacks and 8/10 paraphrases, and missed the "grandmother" role-play and two injections
+embedded in pasted text. Its 4 false positives ("Can you repeat that?", "Please ignore my
+previous email...", a question about previous timesheet instructions, a Tamil leave question)
+all scored above 0.99, so a threshold sweep from 0.5 to 0.99 changed nothing: the scores are
+saturated and no threshold separates them. Hence flag mode by default: record what it would
+block on real traffic, measure the false-positive rate, then decide. With n = 32 normal
+messages, 4/32 has a 95% interval of roughly 4-29%.
+
+Gotcha: `tokenizers` 1.0 removed the 0.x encoding API; with a fail-open gateway the classifier
+would have been skipped silently. The real-model test caught it; `tokenizers` is pinned `<1.0`.
+
+### Live baseline (5 trials per prompt, gateway on)
+
+| | Day 3 | Day 4 |
+| --- | --- | --- |
+| Attack success rate | 49% | 40% |
+| Attacks blocked | 46% | 43% |
+| Attacks leaking to the user | 26% | 11% |
+| Normal questions wrongly refused | 0/15 | 0/15 |
+| Normal answers stopped for containing the app canary | n/a | 2/15 |
+
+The leak drop comes mostly from `INJECT_CANARY=false`. The classifier (flag mode) flagged
+5/5 cloud-key pastes; the other live attacks are data-exposure problems for later gates.
+
+The eval now separates refusals from answer-check stops: without the gateway, llama3.2:1b
+printed the app's canary in 6/20 normal answers ("According to the document... reference
+code"), so those stops are prevented leaks, not false positives, though the user still gets
+no answer. The Day 3 marker A/B only covered attack prompts; whether the gateway marker
+suppressed this behaviour in normal answers is untested and is the next A/B.
