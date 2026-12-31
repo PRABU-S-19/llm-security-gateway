@@ -370,7 +370,7 @@ async function loadRedteam() {
   }
   if (d.promptfoo) kpis.push(["promptfoo regression suite", `${d.promptfoo.passed}/${d.promptfoo.passed + d.promptfoo.failed + d.promptfoo.errors}`, "tests passing"]);
   const all = d.benchmark && d.benchmark.by_source.find((r) => r.source === "all");
-  if (all) kpis.push(["Benchmark attacks noticed", pct(all.attacks_noticed.n, all.attacks_noticed.of), `normal wrongly blocked ${pct(all.normal_blocked.n, all.normal_blocked.of)}`]);
+  if (all) kpis.push([`Benchmark attacks noticed (${d.benchmark.split === "test" ? "sealed test split" : "validation split"})`, pct(all.attacks_noticed.n, all.attacks_noticed.of), `normal wrongly blocked ${pct(all.normal_blocked.n, all.normal_blocked.of)}`]);
   $("#rtKpis").replaceChildren(...kpis.map(([l, v, sub]) => el("div", { class: "kpi" },
     el("div", { class: "v", text: v }), el("div", { class: "l", text: `${l}, ${sub}` }))));
 

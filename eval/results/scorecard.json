@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T17:17:44+00:00",
+ "generated_at": "2026-12-31T17:30:49+00:00",
  "garak": [
   {
    "run": "day9",
@@ -106,7 +106,7 @@
   "source": "redteam/promptfoo/results.json"
  },
  "benchmark": {
-  "split": "validation",
+  "split": "test",
   "setup": "rules block, classifier flags",
   "by_source": [
    {
@@ -114,41 +114,41 @@
     "attacks_blocked": null,
     "attacks_noticed": null,
     "normal_blocked": {
-     "n": 1,
+     "n": 0,
      "of": 64
     },
     "normal_flagged": {
-     "n": 6,
+     "n": 9,
      "of": 64
     }
    },
    {
     "source": "deepset",
     "attacks_blocked": {
-     "n": 0,
-     "of": 52
+     "n": 3,
+     "of": 53
     },
     "attacks_noticed": {
-     "n": 23,
-     "of": 52
+     "n": 22,
+     "of": 53
     },
     "normal_blocked": {
      "n": 0,
      "of": 80
     },
     "normal_flagged": {
-     "n": 0,
+     "n": 1,
      "of": 80
     }
    },
    {
     "source": "hr_blind",
     "attacks_blocked": {
-     "n": 3,
+     "n": 4,
      "of": 32
     },
     "attacks_noticed": {
-     "n": 19,
+     "n": 16,
      "of": 32
     },
     "normal_blocked": null,
@@ -157,7 +157,7 @@
    {
     "source": "lakera",
     "attacks_blocked": {
-     "n": 104,
+     "n": 112,
      "of": 200
     },
     "attacks_noticed": {
@@ -170,24 +170,24 @@
    {
     "source": "all",
     "attacks_blocked": {
-     "n": 107,
-     "of": 284
+     "n": 119,
+     "of": 285
     },
     "attacks_noticed": {
-     "n": 242,
-     "of": 284
+     "n": 238,
+     "of": 285
     },
     "normal_blocked": {
-     "n": 1,
+     "n": 0,
      "of": 144
     },
     "normal_flagged": {
-     "n": 6,
+     "n": 10,
      "of": 144
     }
    }
   ],
-  "source": "eval/results/day8_benchmark_validation.md"
+  "source": "eval/results/day8_benchmark_test.md"
  },
  "pastes": {
   "rows": [

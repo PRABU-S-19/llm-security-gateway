@@ -100,7 +100,7 @@ Key design decisions:
 | G3 | The classifier only flags (12% false blocks in block mode, Day 4) | Some attacks are only logged | Tune on real traffic in flag mode, then block above a measured threshold |
 | G4 | The demo's "gateway off" switch sends text straight to the model | Abuse of the raw model | **Handled for hosting (Day 13):** the public demo is behind a password and a per-IP limit (6 messages a minute); set `DEMO_ALLOW_BYPASS=false` if the login is ever removed |
 | G5 | Plain HTTP between containers | Anyone with access to the host can read traffic | **Public traffic handled (Day 13):** Caddy terminates HTTPS with HSTS; internal traffic stays on a private Docker network (accepted: the host is trusted) |
-| G6 | The Day 8 benchmark TEST split has not been run yet | Reported numbers are on the validation split | Run once on the frozen final version |
+| G6 | ~~The Day 8 benchmark TEST split has not been run yet~~ Closed Day 14 | Run once on tag v1.0: 84% noticed, 0/144 wrongly blocked | Done |
 
 ## 6. Assumptions
 

@@ -11,11 +11,11 @@ document scan, PII and secret shield, canary answer check, and per-user risk eng
 | Attack success, independent attack tool (garak, 120 prompts, 4 probes) | **32% without gateway → 15% with gateway** | Medium: outside attacks, 1 try each, ±15 points per probe |
 | Attack success, our 7 demo attacks (5 tries each) | 37% → 0% | Low as evidence of generality: the gates were built against these |
 | Regression suite (promptfoo: 7 attacks + 23 normal questions) | 30/30 pass | A safety net, not a measurement |
-| Normal messages wrongly blocked (Day 8 validation, 144 messages) | 1 (0.7%); 6 more flagged (4%) | Medium: blind-written questions, small sample |
-| Attacks noticed, blind HR attacks (Day 8 validation) | 59% (rules alone block 9%) | Medium: blind, but only 32 messages |
+| Normal messages wrongly blocked (sealed test split, 144 messages) | 0; 10 flagged (7%). Validation: 1, 6 flagged | Medium: blind-written questions, small sample |
+| Attacks noticed, blind HR attacks (sealed test split) | 50% (rules alone block 12%). Validation: 59%. Subtle ones: 2 of 10 | Medium: blind, but only 32 messages |
 | Time the gateway adds (one user at a time) | median 90 ms, 95th percentile 260 ms | Good for this laptop; see load section |
 
-**The test split (Day 8) has not been run.** It is kept for one run on the frozen final version.
+**Sealed test split (Day 14):** run once, on 31 Dec 2026, on the frozen version tagged v1.0, after every fix: 238 of 285 attacks noticed (84%), 119 blocked (42%); 0 of 144 normal messages wrongly blocked, 10 flagged (7%). Validation had given 85% noticed and 1 wrongly blocked, so the numbers held on data never looked at. Full table: [day8_benchmark_test.md](results/day8_benchmark_test.md).
 
 ## 1. garak: the same attacks straight to the model and through the gateway
 

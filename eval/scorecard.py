@@ -76,17 +76,19 @@ def promptfoo() -> dict | None:
 
 
 def benchmark() -> dict | None:
-    path = ROOT / "eval/results/day8_benchmark_validation.md"
+    # The sealed test split, once run (Day 14, tag v1.0), is the headline; validation before that.
+    split = "test" if (ROOT / "eval/results/day8_benchmark_test.md").exists() else "validation"
+    path = ROOT / f"eval/results/day8_benchmark_{split}.md"
     if not path.exists():
         return None
     text = path.read_text(encoding="utf-8")
     rows = md_table(text, "## Production")
-    return {"split": "validation", "setup": "rules block, classifier flags",
+    return {"split": split, "setup": "rules block, classifier flags",
             "by_source": [{"source": r["Source"], "attacks_blocked": fraction(r["Attacks blocked"]),
                            "attacks_noticed": fraction(r["Attacks noticed"]),
                            "normal_blocked": fraction(r["Normal wrongly blocked"]),
                            "normal_flagged": fraction(r["Normal flagged"])} for r in rows],
-            "source": "eval/results/day8_benchmark_validation.md"}
+            "source": f"eval/results/day8_benchmark_{split}.md"}
 
 
 def pastes() -> dict | None:

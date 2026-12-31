@@ -70,8 +70,8 @@ More: [audit event detail](docs/images/dash-3-event-detail.png) ·
 | Outside attack tool (garak, 120 prompts, 4 attack types) | 39/120 succeed (32%) | **18/120 (15%)** | Medium: ±15 points per attack type |
 | Our 7 demo attacks, 5 tries each | 37% succeed | **0%** | Low: the gates were built against these |
 | Regression suite (promptfoo, 30 cases, real model, every CI run) | | **30/30 pass** | Runs on every push |
-| Attacks noticed, held-out benchmark (284 attacks) | | **242 noticed (85%)**, 107 blocked | Medium: validation split |
-| Normal questions wrongly blocked (144) | | **1 (0.7%)**, 6 more flagged | Medium: small sample |
+| Attacks noticed, sealed test split (285 attacks, run once) | | **238 noticed (84%)**, 119 blocked | Good: never seen while building |
+| Normal questions wrongly blocked, sealed test split (144) | | **0**, 10 more flagged (7%) | Medium: small sample |
 | Hidden instructions in pasted résumés (held out, 256) | | 174 removed (68%) | Medium |
 | Clean pasted documents wrongly cut (36) | | **0** | Small sample |
 | Delay the gateway adds (stub model, 1 user) | | 91 ms median, 262 ms p95 | Laptop CPU |
@@ -120,7 +120,8 @@ Running without Docker (WSL2): [docs/BUILD_LOG.md](docs/BUILD_LOG.md#run-locally
 - **The classifier only flags**; in block mode it wrongly blocked 12% of normal questions (Day 4).
 - **Personal data without a fixed pattern** (names, addresses) is not masked.
 - **Small model, small samples:** llama3.2 1B on CPU; most results are 30 to 300 messages.
-- The benchmark's sealed test split has not been run yet; numbers above are from validation.
+- **Flagged is not blocked:** 84% of benchmark attacks are noticed, but only 42% are refused; the rest
+  only raise the sender's risk score. 7% of normal questions are flagged too.
 
 Full list with fixes: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#5-known-gaps-accepted-for-this-version).
 
