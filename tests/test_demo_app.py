@@ -79,3 +79,26 @@ def test_forwarded_address_is_trusted_only_behind_our_proxy(monkeypatch):
     assert server._client_ip(req) == "172.18.0.5"  # a client cannot choose its own address
     monkeypatch.setattr(server.settings, "demo_trust_proxy", True)
     assert server._client_ip(req) == "5.6.7.8"  # the address Caddy saw
+
+
+def test_cloudflare_visitor_header_is_read_only_when_configured(monkeypatch):
+    from starlette.requests import Request as StarletteRequest
+    req = StarletteRequest({"type": "http", "client": ("127.0.0.1", 1234),
+                            "headers": [(b"cf-connecting-ip", b"9.9.9.9")]})
+    monkeypatch.setattr(server.settings, "demo_trust_proxy", False)
+    monkeypatch.setattr(server.settings, "demo_client_ip_header", "")
+    assert server._client_ip(req) == "127.0.0.1"  # not behind Cloudflare: the header is ignored
+    monkeypatch.setattr(server.settings, "demo_client_ip_header", "cf-connecting-ip")
+    assert server._client_ip(req) == "9.9.9.9"
+
+
+def test_ipv6_visitors_are_counted_per_64_block(monkeypatch):
+    monkeypatch.setattr(server.settings, "demo_rate_per_minute_per_ip", 2)
+    server._ip_hits.clear()
+    a, b, c = "2407:1140:9:b260::1", "2407:1140:9:b260:ffff::2", "2407:1140:9:b261::1"
+    assert not server._over_ip_limit(a)
+    assert not server._over_ip_limit(b)  # same home line, another address
+    assert server._over_ip_limit(a)  # third message from the same /64: refused
+    assert not server._over_ip_limit(c)  # a different /64 is someone else
+    assert server._limit_key("::ffff:1.2.3.4") == "1.2.3.4"
+    assert server._limit_key("not-an-ip") == "not-an-ip"

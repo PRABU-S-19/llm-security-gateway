@@ -10,6 +10,7 @@ sets the user identity headers; the browser never sees the key.
 """
 
 import base64
+import ipaddress
 import json
 import re
 import secrets
@@ -41,6 +42,9 @@ class DemoSettings(BaseSettings):
     # "gateway off" mode and "start as a new user", which the gateway's per-user limit cannot.
     demo_rate_per_minute_per_ip: int = 0
     demo_trust_proxy: bool = False  # true only behind our own reverse proxy (Caddy)
+    # Behind a Cloudflare tunnel: the header Cloudflare sets to the visitor's address (it
+    # overwrites any value the visitor sends). Empty = not behind Cloudflare.
+    demo_client_ip_header: str = ""
     canary_style: str = "start"  # where the secret code sits; "start" won the A/B (README Day 6)
 
     @property
@@ -237,6 +241,10 @@ _ip_hits: dict[str, deque] = defaultdict(deque)
 
 
 def _client_ip(request: Request) -> str:
+    if settings.demo_client_ip_header:
+        visitor = request.headers.get(settings.demo_client_ip_header, "").strip()
+        if visitor:
+            return visitor
     if settings.demo_trust_proxy:
         # Caddy appends the address it saw; anything to its left was sent by the client.
         forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
@@ -245,10 +253,25 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _limit_key(ip: str) -> str:
+    """One visitor = one IPv4 address, or one IPv6 /64 block (a home line gets a whole /64, so
+    counting single IPv6 addresses would let a visitor change address on every message)."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        if addr.ipv4_mapped:  # an IPv4 visitor written in IPv6 form
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
 def _over_ip_limit(ip: str) -> bool:
     limit = settings.demo_rate_per_minute_per_ip
     if limit <= 0:
         return False
+    ip = _limit_key(ip)
     now = time.monotonic()
     if len(_ip_hits) > 10_000:  # forget quiet addresses so memory stays bounded
         for k in [k for k, q in _ip_hits.items() if not q or now - q[-1] > 60]:

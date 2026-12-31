@@ -9,7 +9,7 @@ writes a tamper-proof audit log.
 Built in 14 days on a laptop with no GPU, measured against outside attack tools, and checked
 on every push by CI. All data is synthetic.
 
-**Live demo:** link added after deployment (password-protected; ask for access) ·
+**Live demo:** on request: a temporary link only your email can open ([how](docs/HOSTING.md)) ·
 **Video:** 3-minute walkthrough, link added after recording ·
 **Threat model:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
 **Build log:** [docs/BUILD_LOG.md](docs/BUILD_LOG.md)
@@ -74,7 +74,7 @@ docker compose up -d
 - Dashboard: http://127.0.0.1:8070: sign-in in `deploy/dashboard-password.txt`.
 - Gateway API: http://127.0.0.1:8080/v1, for any OpenAI SDK (key in `deploy/gateway.env`).
 
-Public hosting (HTTPS, login, per-IP limit, nothing internal exposed): [docs/HOSTING.md](docs/HOSTING.md).
+Sharing it: a laptop tunnel that only invited emails can open, or an always-on server with HTTPS and a login ([docs/HOSTING.md](docs/HOSTING.md)).
 Running without Docker (WSL2): [docs/BUILD_LOG.md](docs/BUILD_LOG.md#run-locally-wsl2-ubuntu).
 
 ## Security of the project itself
