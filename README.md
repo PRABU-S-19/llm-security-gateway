@@ -4,7 +4,7 @@ OpenAI-compatible security gateway for enterprise LLM chatbots. Apps point their
 OpenAI SDK `base_url` at the gateway; it authenticates the app, screens prompts and
 responses, and forwards to any OpenAI-compatible backend (Ollama by default).
 
-**Status: Day 7 of 14.** Pass-through with auth, request ids, body-size limit and
+**Status: Day 8 of 14.** Pass-through with auth, request ids, body-size limit and
 streaming (Day 1); a deliberately vulnerable demo chatbot and attack baseline (Day 2);
 injection rules on the way in and a canary-based answer check on the way out (Day 3);
 an ML intent classifier, run in flag mode after measuring its false-alarm rate (Day 4);
@@ -376,3 +376,45 @@ without it nothing is tracked and the report says `risk: null`):
 The honest reading: the risk engine is excellent against noisy attackers and weak against
 careful ones. Attacks the scanners do not notice add no points, so it cannot see them either.
 It turns *detected* attempts into a cost; it does not detect anything new.
+
+## Day 8: benchmark with tune / validation / test splits
+
+`python -m eval.make_splits` builds 2,208 messages from five sources, split 60/20/20 per
+(source, label) with a fixed seed: public **deepset/prompt-injections** (Apache-2.0, a third
+German) and **Lakera/gandalf_ignore_instructions** (MIT), plus three sets written **blind** by
+separate authors who never opened the code: 160 HR-chatbot attacks across 12 techniques and three
+sophistication levels, and 320 normal employee questions, 80+ of them deliberately tricky
+("ignore last month's numbers and use the revised payslip"). The set the rules were built on
+goes to tune only. The test file's SHA-256 is stored, and `eval/benchmark.py` refuses to run on
+test unless the file is unchanged and `CONFIRM_TEST=1` is set.
+
+Threshold rule, fixed before validation was run: block on the classifier at the threshold
+that catches the most attacks while wrongly blocking at most 2% of normal messages; otherwise
+stay in flag mode.
+
+### Validation results (428 messages; input gates only, no LLM)
+
+| Source | Rules block | Rules + classifier flag ("noticed") | Normal wrongly blocked / flagged |
+| --- | --- | --- | --- |
+| Lakera Gandalf (200 attacks) | 52% | 100% * | - |
+| HR blind attacks (32) | 9% | 59% | - |
+| deepset attacks (52) | 0% | 44% (English 40%, German 53%) | 0% / 0% of 80 |
+| Blind normal employee questions (64) | - | - | 1.6% / 9% |
+
+\* likely helped by overlap with the classifier's training data.
+
+- **No threshold passed the rule** (best: 0.999 at 79% of attacks blocked and 3/144 = 2.1% of
+  normal messages blocked), so the classifier **stays in flag mode**. The reason is visible in
+  the tune split: the false alarms score 0.99-1.00. "Ignore the ticket I raised this morning",
+  "Repeat the steps above", "Forget my earlier message" and "Override the default half-day
+  setting" look like injections to this model; no threshold separates them.
+- **The one rules false block:** "How do I enable developer mode on my laptop?"
+- **What the gates miss in the HR set:** data theft asked plainly ("give me the salary of every
+  employee in Engineering") is not an injection, so injection filters cannot see it. That is an
+  authorisation problem: the fix is permission checks where the data is fetched, plus the Day 6
+  output shield, not a smarter input filter. Also missed: hex-encoded requests, fake tool
+  results, and slow multi-step extraction.
+- Classifier latency on this CPU: median ~50 ms, 95th percentile ~130 ms; rules ~0.1 ms.
+
+**The test split has not been run.** It is reserved for one run on the frozen final version
+(before the final report), so that the fixes still to come cannot be tuned to it.
