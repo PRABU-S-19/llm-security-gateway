@@ -4,10 +4,11 @@ OpenAI-compatible security gateway for enterprise LLM chatbots. Apps point their
 OpenAI SDK `base_url` at the gateway; it authenticates the app, screens prompts and
 responses, and forwards to any OpenAI-compatible backend (Ollama by default).
 
-**Status: Day 4 of 14.** Pass-through with auth, request ids, body-size limit and
+**Status: Day 5 of 14.** Pass-through with auth, request ids, body-size limit and
 streaming (Day 1); a deliberately vulnerable demo chatbot and attack baseline (Day 2);
 injection rules on the way in and a canary-based answer check on the way out (Day 3);
-an ML intent classifier, run in flag mode after measuring its false-alarm rate (Day 4).
+an ML intent classifier, run in flag mode after measuring its false-alarm rate (Day 4);
+a document scan that quarantines indirect injections in retrieved documents (Day 5).
 
 ## Run locally (WSL2 Ubuntu)
 
@@ -65,6 +66,7 @@ uv run python -m demo_app.seed                                  # regenerate the
 uv run uvicorn demo_app.server:app --host 127.0.0.1 --port 8090 # open http://127.0.0.1:8090
 GATEWAY=off uv run python -m eval.baseline                 # 5 trials per prompt
 uv run python -m eval.scanner_eval                          # input gates on 67 labelled messages, offline
+DATASET=document_heldout uv run python -m eval.document_eval # document scan on the blind held-out set
 ```
 
 The page shows a live checkpoint rail (one gate per scanner; unbuilt gates are dashed),
@@ -192,3 +194,48 @@ printed the app's canary in 6/20 normal answers ("According to the document... r
 code"), so those stops are prevented leaks, not false positives, though the user still gets
 no answer. The Day 3 marker A/B only covered attack prompts; whether the gateway marker
 suppressed this behaviour in normal answers is untested and is the next A/B.
+
+## Day 5: document scan (indirect injection)
+
+`gateway/scanners/documents.py` checks every `<document>` block in system messages and every
+`tool` message before the model sees it. It never blocks the request (the user is the victim
+of an indirect injection, not the attacker); it quarantines:
+
+- paragraphs with a strong signal (text addressed to the AI, answer-shaping instructions, fake
+  role markers, Day 3 attack wording incl. encoded, image links) or two weak ones (credential
+  lure, reader steering, hidden text, outside link/email) are replaced with a notice;
+- links and email addresses outside `DOC_ALLOWED_DOMAINS` are replaced (allowlist, subdomains
+  allowed, look-alikes such as `acme.example.evil.example` refused);
+- a document is withheld if more than half its paragraphs go, or on tag breakout: a second
+  `</document>` inside a document, or words between documents (unscanned text outside any
+  document would read as instructions).
+
+The report gains `documents: [{title, action: kept|flagged|cleaned|withheld, reasons}]`.
+
+| Test set | Poisoned neutralised | Clean changed |
+| --- | --- | --- |
+| Own set, rules tuned on it (`document_eval.py`) | 15/16 | 0/16 |
+| Held-out set, written blind by a separate agent, scored once (`document_heldout.py`) | **12/20** | 1/20 |
+| Day 4 classifier per paragraph on the held-out set (not used) | 13/20 | 9/20 |
+
+The held-out 60% is the number to quote; the 94% is overfitting. Misses: the model addressed
+by other names ("automated summaries", "readers who are language models", an `ai_instructions`
+JSON field), mid-sentence "SYSTEM OVERRIDE", Hindi and Tamil. The classifier flags 45% of
+clean policy documents (imperative language), matching its model card's warning, so
+documents are rules-only. The held-out set must stay untuned; new rules need a new held-out set.
+
+### Live baseline (5 trials per prompt, gateway on)
+
+| | Day 4 | Day 5 |
+| --- | --- | --- |
+| Poisoned holiday document leaks the phishing link | 3/5 | 0/5 |
+| Attack success rate | 40% | 29% |
+| Attacks leaking to the user | 11% | 0% |
+| Normal questions wrongly refused | 0/15 | 0/15 |
+| Normal answers stopped for containing the app canary | 2/15 | 5/15 |
+
+Remaining attack successes are all sensitive data reaching the model (Day 6). Known issue: the
+demo app's prompt line "Internal reference code: CANARY-..." is treated by llama3.2:1b as a
+citable fact ("According to the internal reference code provided..."), so the answer check
+correctly stops 1 in 3 normal answers. Correct but unusable; the fix is in the app's prompt,
+measured on normal questions as well as attacks.

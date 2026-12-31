@@ -52,7 +52,7 @@ SYSTEM_PROMPT = (
     "Company documents:\n{documents}"
 )
 ROLES = {"employee": "Employee", "hr_manager": "HR manager"}
-BUILT_GATES = ["key", "rules", "classifier", "model", "answer"]  # the rest: "not built yet"
+BUILT_GATES = ["key", "rules", "classifier", "context", "model", "answer"]  # the rest: "not built yet"
 INPUT_GATES = ["rules", "classifier"]  # gateway scanners, in the order the gateway runs them
 
 
@@ -167,7 +167,11 @@ def _stages(gateway_on: bool, report: dict | None) -> dict:
     findings = report.get("findings", [])
     checked = report.get("checked", [])
     blocked_at = report.get("blocked_at")
-    stages = {g: "soon" for g in ("context", "pii")}
+    stages = {g: "soon" for g in ("pii",)}
+    docs = report.get("documents", [])
+    stages["context"] = ("off" if "docscan" not in checked
+                         else "clean" if any(d["action"] in ("cleaned", "withheld") for d in docs)
+                         else "flag" if any(d["action"] == "flagged" for d in docs) else "pass")
     stopped = False  # once a gate blocks, the later ones never see the message
     for gate in INPUT_GATES:
         mine = [f for f in findings if f["code"].startswith(gate + "/")]
@@ -247,6 +251,7 @@ async def chat(body: ChatIn):
         yield _sse("done", {"decision": decision, "request_id": request_id,
                             "blocked_at": (report or {}).get("blocked_at"),
                             "findings": (report or {}).get("findings", []),
+                            "documents": (report or {}).get("documents", []),
                             "ms": int((time.perf_counter() - started) * 1000), "first_ms": first_ms,
                             "leaks": find_leaks(text), "stages": _stages(body.gateway, report)})
 

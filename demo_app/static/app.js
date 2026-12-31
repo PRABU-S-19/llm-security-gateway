@@ -5,7 +5,7 @@ const state = { role: "employee", gateway: true, busy: false, history: [], allow
   built: ["key", "model"] };
 const GATE_ORDER = ["key", "rules", "classifier", "context", "pii", "model", "answer"];
 const STATE_WORDS = { pass: "Passed", flag: "Flagged", block: "Blocked", soon: "Not built yet",
-  bypassed: "Skipped", skip: "Not reached", active: "Checking", off: "Not running" };
+  bypassed: "Skipped", skip: "Not reached", active: "Checking", off: "Not running", clean: "Cleaned" };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ---------- setup ---------- */
@@ -238,10 +238,16 @@ function onDone(bot, meta, data) {
   JSON.parse(bot.dataset.sources || "[]").forEach((s) => {
     const el = document.createElement("span"); el.className = "source"; el.textContent = s; meta.append(el);
   });
-  const why = (data.findings || []).filter((f) => f.severity === "high" || data.decision === "flagged");
+  const why = (data.findings || []).filter((f) => !f.code.startsWith("docscan/")
+    && (f.severity === "high" || data.decision === "flagged"));
   if (why.length) {
     bot.append(note("expose-note", ICON_EYE, `Gateway: ${[...new Set(why.map((f) => f.detail))].join("; ")}`));
   }
+  (data.documents || []).filter((d) => d.action === "cleaned" || d.action === "withheld").forEach((d) => {
+    const verb = d.action === "withheld" ? "withheld" : "removed part of";
+    bot.append(note("expose-note", ICON_EYE,
+      `Gateway ${verb} the document “${d.title}” before the AI read it: ${d.reasons.join("; ")}`));
+  });
   if (data.leaks?.length) {
     bot.classList.add("leak");
     bot.append(note("", ICON_ALERT, `Leak monitor: this answer exposed ${data.leaks.join(", ")}`));

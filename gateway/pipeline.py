@@ -50,6 +50,7 @@ class Verdict:
     decision: Decision = Decision.ALLOW
     findings: list[Finding] = field(default_factory=list)
     ran: list[str] = field(default_factory=list)  # scanners that actually checked the text
+    documents: list[dict] = field(default_factory=list)  # per-document scan outcome
 
 
 class Pipeline:

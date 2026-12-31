@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     # attacks but refused 4/32 normal questions, all scored 0.99+, so no threshold
     # separates them. Run in flag mode, measure false alarms on real traffic, then decide.
     classifier_mode: str = "flag"
+
+    # Document scan (Day 5): checks <document> blocks in system messages and tool results.
+    # Links and email addresses are kept only for these domains (and their subdomains).
+    doc_scan_enabled: bool = True
+    doc_allowed_domains: str = ""  # comma-separated, e.g. "acme.example,acmecorp.example"
     classifier_block_at: float = 0.9
     classifier_flag_at: float = 0.5
     classifier_fail_closed: bool = False

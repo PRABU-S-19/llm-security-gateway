@@ -24,6 +24,7 @@ from starlette.background import BackgroundTask
 from gateway.config import Settings, get_settings
 from gateway.pipeline import Decision, Finding, Pipeline, ScanContext, Verdict, build_pipeline
 from gateway.scanners.canary import canary_instruction, new_canary
+from gateway.scanners.documents import DocumentScanner
 
 log = logging.getLogger("gateway")
 
@@ -56,6 +57,8 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         )
         app.state.pipeline = pipeline or build_pipeline()
         app.state.canary = (new_canary(), time.monotonic())
+        app.state.docscan = (DocumentScanner(tuple(d.strip() for d in settings.doc_allowed_domains.split(",")))
+                             if settings.doc_scan_enabled else None)
         yield
         if owns_client:
             await app.state.http.aclose()
@@ -142,8 +145,17 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         if verdict.decision is Decision.BLOCK:
             return _refusal(body, rid, verdict)
 
+        docscan: DocumentScanner | None = request.app.state.docscan
+        if docscan:  # quarantine poisoned parts of retrieved documents; never blocks the request
+            body["messages"], docs = await docscan.scan_messages(body["messages"])
+            verdict.ran.append(docscan.name)
+            for d in docs:
+                verdict.findings.extend(d.findings)
+                verdict.documents.append({"title": d.title, "action": d.action, "reasons": d.reasons})
+            _log_findings(rid, "context", Verdict(findings=[f for d in docs for f in d.findings]))
+
         if settings.inject_canary:
-            body["messages"] = _with_canary(messages, canary)
+            body["messages"] = _with_canary(body["messages"], canary)
         else:
             ctx.canaries = tuple(declared_canaries)
         out_ctx = ScanContext(rid, ctx.user_id, ctx.role, "output", ctx.canaries)
@@ -229,6 +241,7 @@ def _report(inp: Verdict, out: Verdict | None = None) -> dict:
             ("flagged" if findings else Decision.ALLOW.value),
             "blocked_at": blocked_at,
             "checked": [*inp.ran, *(out.ran if out else [])],
+            "documents": inp.documents,
             "findings": [{"code": f.code, "severity": f.severity, "detail": f.detail,
                           "owasp": f.owasp} for f in findings]}
 
