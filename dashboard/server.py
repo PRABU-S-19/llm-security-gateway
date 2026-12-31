@@ -18,7 +18,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -33,6 +32,7 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import Redis
 
+from dashboard.passwords import check_password, hash_password  # noqa: F401 (re-exported)
 from gateway.risk import RiskEngine
 
 HERE = Path(__file__).parent
@@ -58,20 +58,6 @@ settings = Settings()
 
 
 # ---------- passwords and sessions ----------
-def hash_password(password: str, salt: bytes | None = None) -> str:
-    salt = salt or os.urandom(16)
-    dk = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    return f"scrypt${salt.hex()}${dk.hex()}"
-
-
-def check_password(password: str, stored: str) -> bool:
-    try:
-        _, salt, _ = stored.split("$")
-    except ValueError:
-        return False
-    return hmac.compare_digest(hash_password(password, bytes.fromhex(salt)), stored)
-
-
 def _sign(payload: str) -> str:
     return hmac.new(settings.dashboard_secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
 

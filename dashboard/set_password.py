@@ -12,7 +12,7 @@ import re
 import secrets
 from pathlib import Path
 
-from dashboard.server import hash_password
+from dashboard.passwords import hash_password
 
 ROOT = Path(__file__).parents[1]
 

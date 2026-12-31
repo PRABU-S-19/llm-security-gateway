@@ -1,0 +1,8 @@
+# CI only (paths are relative to the repo root, where compose.yaml is): keep the two models in folders the CI cache can save between runs.
+services:
+  ollama:
+    volumes: ["./.ci-cache/ollama:/root/.ollama"]
+  classifier-download:
+    volumes: ["./.ci-cache/classifier:/models"]
+  gateway:
+    volumes: ["./.ci-cache/classifier:/models:ro"]

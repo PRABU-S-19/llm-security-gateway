@@ -1,0 +1,17 @@
+# gitleaks: the default rules, minus folders that hold deliberately fake secrets.
+# This project detects leaked secrets, so its tests and evaluation sets are full of fake keys,
+# card numbers and IDs on purpose. Real secrets live only in git-ignored files (.env, .env.db,
+# deploy/*.env), which never reach git.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic test data: fake keys used to test the private-data shield"
+paths = [
+  '''^tests/''',
+  '''^eval/datasets/''',
+  '''^eval/results/''',
+  '''^demo_app/data/''',
+  '''^demo_app/seed\.py$''',
+  '''^redteam/''',
+]

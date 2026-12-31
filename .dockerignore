@@ -1,0 +1,19 @@
+# Secrets and local state must never enter an image.
+.env
+.env.*
+!.env.example
+.dashboard-password
+deploy/*.env
+deploy/dashboard-password.txt
+logs/
+.git/
+.github/
+.ci-cache/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+redteam/
+tests/
+docs/
+eval/datasets/

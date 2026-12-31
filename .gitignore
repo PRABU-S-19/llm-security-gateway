@@ -12,3 +12,8 @@ redteam/promptfoo/.promptfoo/
 # audit log (Day 10)
 logs/
 .dashboard-password
+
+# Docker Compose secrets (Day 12; made by scripts/compose_env.py)
+deploy/*.env
+deploy/dashboard-password.txt
+.ci-cache/
