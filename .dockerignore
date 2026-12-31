@@ -5,6 +5,7 @@
 .dashboard-password
 deploy/*.env
 deploy/dashboard-password.txt
+deploy/demo-password.txt
 logs/
 .git/
 .github/

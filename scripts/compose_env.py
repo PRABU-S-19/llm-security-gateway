@@ -3,6 +3,7 @@ so each container gets only what it needs.
 
     python3 -m scripts.compose_env            # once, from the repo root
     python3 -m scripts.compose_env --force    # new secrets (then: docker compose down -v)
+    python3 -m scripts.compose_env --public demo.example.com   # also the public demo's login
 
 Standard library only. Files go to deploy/ and are git-ignored. The dashboard password is
 written to deploy/dashboard-password.txt and never printed.
@@ -57,5 +58,24 @@ def main(force: bool) -> None:
     print("Secrets written to deploy/. Dashboard sign-in: deploy/dashboard-password.txt")
 
 
+def public(host: str, force: bool) -> None:
+    """Caddy's settings for public hosting: the site name and the password interviewers use."""
+    if (DEPLOY / "caddy.env").exists() and not force:
+        print("Keeping the existing deploy/caddy.env.")
+        return
+    if not host or host.startswith("-") or any(c in host for c in " {}\n"):
+        raise SystemExit("Give the site's host name, e.g. --public demo.example.com")
+    password = token(12)
+    write("caddy.env", {"SITE_HOST": host, "DEMO_USER": "reviewer", "DEMO_PASSWORD": password})
+    path = DEPLOY / "demo-password.txt"
+    path.write_text(f"https://{host}\nuser: reviewer\npassword: {password}\n", encoding="utf-8")
+    os.chmod(path, 0o600)
+    print("Demo login written to deploy/demo-password.txt (share it with interviewers only).")
+
+
 if __name__ == "__main__":
-    main(force="--force" in sys.argv[1:])
+    args = sys.argv[1:]
+    main(force="--force" in args)
+    if "--public" in args:
+        i = args.index("--public")
+        public(args[i + 1] if i + 1 < len(args) else "", force="--force" in args)

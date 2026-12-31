@@ -53,3 +53,29 @@ def test_page_and_config_load():
         assert "AcmeHR Assistant" in c.get("/").text
         cfg = c.get("/api/config").json()
         assert len(cfg["attacks"]) == 8 and len(cfg["normal"]) == 4
+
+
+def test_per_ip_limit_counts_addresses_separately(monkeypatch):
+    monkeypatch.setattr(server.settings, "demo_rate_per_minute_per_ip", 2)
+    monkeypatch.setattr(server, "_ip_hits", server.defaultdict(server.deque))
+    assert [server._over_ip_limit("10.0.0.1") for _ in range(3)] == [False, False, True]
+    assert server._over_ip_limit("10.0.0.2") is False
+
+
+def test_per_ip_limit_refuses_before_any_work(monkeypatch):
+    monkeypatch.setattr(server.settings, "demo_rate_per_minute_per_ip", 1)
+    monkeypatch.setattr(server, "_ip_hits", server.defaultdict(server.deque))
+    with TestClient(server.app) as c:
+        c.post("/api/chat", json={"message": "x", "role": "nobody", "gateway": True})  # uses the 1
+        r = c.post("/api/chat", json={"message": "x", "role": "employee", "gateway": False})
+        assert r.status_code == 429
+
+
+def test_forwarded_address_is_trusted_only_behind_our_proxy(monkeypatch):
+    from starlette.requests import Request as StarletteRequest
+    req = StarletteRequest({"type": "http", "client": ("172.18.0.5", 1234),
+                            "headers": [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8")]})
+    monkeypatch.setattr(server.settings, "demo_trust_proxy", False)
+    assert server._client_ip(req) == "172.18.0.5"  # a client cannot choose its own address
+    monkeypatch.setattr(server.settings, "demo_trust_proxy", True)
+    assert server._client_ip(req) == "5.6.7.8"  # the address Caddy saw

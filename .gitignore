@@ -17,3 +17,4 @@ logs/
 deploy/*.env
 deploy/dashboard-password.txt
 .ci-cache/
+deploy/demo-password.txt

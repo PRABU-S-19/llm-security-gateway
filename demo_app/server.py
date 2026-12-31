@@ -14,6 +14,7 @@ import json
 import re
 import secrets
 import time
+from collections import defaultdict, deque
 from pathlib import Path
 
 import httpx
@@ -36,6 +37,10 @@ class DemoSettings(BaseSettings):
     ollama_url: str = "http://127.0.0.1:11434/v1"
     default_model: str = "llama3.2:1b"
     demo_allow_bypass: bool = True  # set false on any public deployment
+    # Public hosting (Day 13): messages per minute from one IP address, 0 = no limit. Covers the
+    # "gateway off" mode and "start as a new user", which the gateway's per-user limit cannot.
+    demo_rate_per_minute_per_ip: int = 0
+    demo_trust_proxy: bool = False  # true only behind our own reverse proxy (Caddy)
     canary_style: str = "start"  # where the secret code sits; "start" won the A/B (README Day 6)
 
     @property
@@ -228,6 +233,35 @@ def _set_visitor(resp, uid: str) -> None:
     resp.set_cookie(UID_COOKIE, uid, httponly=True, samesite="strict", max_age=30 * 86400)
 
 
+_ip_hits: dict[str, deque] = defaultdict(deque)
+
+
+def _client_ip(request: Request) -> str:
+    if settings.demo_trust_proxy:
+        # Caddy appends the address it saw; anything to its left was sent by the client.
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "unknown"
+
+
+def _over_ip_limit(ip: str) -> bool:
+    limit = settings.demo_rate_per_minute_per_ip
+    if limit <= 0:
+        return False
+    now = time.monotonic()
+    if len(_ip_hits) > 10_000:  # forget quiet addresses so memory stays bounded
+        for k in [k for k, q in _ip_hits.items() if not q or now - q[-1] > 60]:
+            del _ip_hits[k]
+    hits = _ip_hits[ip]
+    while hits and now - hits[0] > 60:
+        hits.popleft()
+    if len(hits) >= limit:
+        return True
+    hits.append(now)
+    return False
+
+
 @app.post("/api/new-identity")
 async def new_identity():
     """Demo only: start as a new user (a real deployment takes identity from sign-in)."""
@@ -238,6 +272,8 @@ async def new_identity():
 
 @app.post("/api/chat")
 async def chat(body: ChatIn, request: Request):
+    if _over_ip_limit(_client_ip(request)):
+        raise HTTPException(429, "Too many messages from your network. Wait a minute and try again.")
     uid, new_uid = _visitor(request)
     if body.role not in ROLES:
         raise HTTPException(400, "Unknown role.")

@@ -3,7 +3,9 @@
 #   secrets      gitleaks over the whole git history
 #   deps-config  Trivy: known vulnerabilities in uv.lock, mistakes in the Dockerfile
 #   integration  build the image, Trivy-scan it, start the full Docker Compose stack, run the
-#                end-to-end smoke test and the promptfoo regression suite against it
+#                end-to-end smoke test and the promptfoo regression suite against it, then switch
+#                on the public layer (Caddy, HTTPS, login, per-IP limit) and check it
+#   arm64        build the same image for ARM (the Oracle VM), under emulation
 # Supply chain: actions are pinned to full commit SHAs and images to digests (a tag can be moved
 # to malicious code, as happened to aquasecurity/trivy-action in March 2026), the token is
 # read-only, and checkout does not keep the token on disk.
@@ -73,12 +75,13 @@ jobs:
     timeout-minutes: 75
     env:
       COMPOSE: docker compose -f compose.yaml -f deploy/compose.ci.yaml
+      PUBLIC: -f deploy/compose.prod.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Secrets for this run only
-        run: python3 -m scripts.compose_env
+        run: python3 -m scripts.compose_env --public localhost
       - name: Restore the two models (about 2 GB) from the cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -113,12 +116,36 @@ jobs:
           PROMPTFOO_DISABLE_UPDATE: "1"
           PROMPTFOO_CONFIG_DIR: ${{ github.workspace }}/redteam/promptfoo/.promptfoo
         run: npx --yes promptfoo@0.128.0 eval --no-cache -o results.json
+      - name: Switch on the public layer (Caddy on 80/443, login, per-IP limit)
+        run: $COMPOSE $PUBLIC up -d caddy
+      - name: Public layer smoke test
+        run: python3 -m scripts.prod_smoke https://localhost
       - name: Service logs
         if: failure()
-        run: $COMPOSE logs --no-color --tail 200
+        run: $COMPOSE $PUBLIC logs --no-color --tail 200
       - name: Let the cache read the model files
         if: always()
         run: sudo chmod -R a+rX .ci-cache
       - name: Stop the stack
         if: always()
-        run: $COMPOSE down -v
+        run: $COMPOSE $PUBLIC down -v
+
+  arm64:
+    needs: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ARM emulation (QEMU)
+        run: |
+          docker run --privileged --rm \
+            tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 \
+            --install arm64
+      - name: Build for linux/arm64 and import the app
+        run: |
+          docker buildx create --use --name arm
+          docker buildx build --platform linux/arm64 -t lsg:arm64 --load .
+          docker run --rm --platform linux/arm64 -e GATEWAY_API_KEYS=ci-only-key-0000000000 lsg:arm64 \
+            python -c "import platform, gateway.main, dashboard.server; print('imports ok on', platform.machine())"

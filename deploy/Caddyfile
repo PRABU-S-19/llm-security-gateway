@@ -1,0 +1,21 @@
+# The only public service on the VM. Caddy gets the HTTPS certificate by itself.
+# The dashboard is not published: reach it with an SSH tunnel (docs/HOSTING.md).
+{$SITE_HOST} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	# For an uptime monitor: the gateway's health summary only, no login needed.
+	handle /health {
+		reverse_proxy gateway:8080
+	}
+	# Everything else is the demo chatbot, behind a password shared with interviewers.
+	handle {
+		basic_auth {
+			{$DEMO_USER} {$DEMO_PASSWORD_HASH}
+		}
+		reverse_proxy demo:8090
+	}
+}

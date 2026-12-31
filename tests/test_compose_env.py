@@ -44,3 +44,19 @@ def test_existing_secrets_are_kept_unless_forced(deploy):
     assert (deploy / "gateway.env").read_text() == before
     compose_env.main(force=True)
     assert (deploy / "gateway.env").read_text() != before
+
+
+def test_public_login_is_written_once(deploy):
+    compose_env.public("demo.example.com", force=False)
+    caddy = read(deploy / "caddy.env")
+    assert caddy["SITE_HOST"] == "demo.example.com" and caddy["DEMO_USER"] == "reviewer"
+    assert caddy["DEMO_PASSWORD"] in (deploy / "demo-password.txt").read_text()
+    assert "DEMO_PASSWORD" not in read(deploy / "demo.env")  # the app never sees it
+    before = (deploy / "caddy.env").read_text()
+    compose_env.public("other.example.com", force=False)
+    assert (deploy / "caddy.env").read_text() == before
+
+
+def test_public_refuses_a_bad_host(deploy):
+    with pytest.raises(SystemExit):
+        compose_env.public("demo.example.com {\n reverse_proxy evil", force=True)
