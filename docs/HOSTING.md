@@ -33,7 +33,8 @@ What [`scripts/tunnel_demo.sh`](../scripts/tunnel_demo.sh) sets up:
   The dashboard is never shared.
 
 Checked on 31 Dec 2026 (cloudflared 2026.12.2): without signing in, every page and API call is
-redirected to Cloudflare's sign-in (302) and a chat POST gets 401.
+redirected to Cloudflare's sign-in (302) and a chat POST gets 401. End to end from a phone on mobile
+data: email, one-time PIN from Cloudflare, then the chatbot worked.
 
 Limits, honestly:
 - **Answers arrive all at once, not word by word.** Quick tunnels hold back streamed responses
