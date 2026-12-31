@@ -2,7 +2,7 @@
 
 Each event goes to a JSON-lines file (Wazuh, Splunk or Elastic can tail it) and, when
 DATABASE_URL is set, to Postgres table audit.events, where the gateway's database user may only
-INSERT (see sql/audit.sql). Raw prompts are never stored: only a SHA-256 of the newest user
+INSERT (see sql/001_audit.sql). Raw prompts are never stored: only a SHA-256 of the newest user
 message and its first 200 characters with personal data masked.
 
 Writing happens in a background task fed by a bounded queue, so a slow or unavailable database
@@ -19,13 +19,19 @@ from pathlib import Path
 
 log = logging.getLogger("gateway")
 
-COLUMNS = ("id", "ts", "user_id", "role", "status", "decision", "blocked_at", "stream", "latency_ms",
+COLUMNS = ("id", "ts", "policy_id", "policy_version", "user_id", "role", "status", "decision", "blocked_at", "stream", "latency_ms",
            "model", "codes", "owasp", "classifier_score", "findings", "risk", "documents", "masked",
            "prompt_sha256", "excerpt")
 JSONB = {"findings", "risk", "documents", "masked"}
-INSERT = (f"INSERT INTO audit.events ({', '.join(COLUMNS)}) VALUES "
-          f"({', '.join(f'${i}' + ('::jsonb' if c in JSONB else '') for i, c in enumerate(COLUMNS, 1))})"
-          )  # no ON CONFLICT: it needs SELECT, which the gateway must not have
+
+
+def insert_sql(columns: tuple[str, ...] = COLUMNS) -> str:
+    # No ON CONFLICT or RETURNING: both need SELECT, which the gateway's role must not have.
+    marks = ", ".join(f"${i}" + ("::jsonb" if c in JSONB else "") for i, c in enumerate(columns, 1))
+    return f"INSERT INTO audit.events ({', '.join(columns)}) VALUES ({marks})"
+
+
+INSERT = insert_sql()
 ADMIN_INSERT = "INSERT INTO audit.admin_actions (actor, action, target, detail) VALUES ($1, $2, $3, $4::jsonb)"
 
 
@@ -43,6 +49,7 @@ class AuditLog:
         self.dsn = dsn or None
         self.queue: asyncio.Queue = asyncio.Queue(maxsize)
         self.pool = None
+        self.columns = COLUMNS  # narrowed at start to the columns the table has
         self.dropped = 0
         self.db_errors = 0
         self._task: asyncio.Task | None = None
@@ -54,6 +61,16 @@ class AuditLog:
             try:
                 import asyncpg
                 self.pool = await asyncpg.create_pool(self.dsn, min_size=1, max_size=2, timeout=5)
+                # A column added by a newer migration (sql/) may not exist yet: write the ones that do,
+                # rather than failing every insert. information_schema lists columns we may insert into.
+                have = {r["column_name"] for r in await self.pool.fetch(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'audit' AND table_name = 'events'")}
+                if have:
+                    self.columns = tuple(c for c in COLUMNS if c in have)
+                    missing = [c for c in COLUMNS if c not in have]
+                    if missing:
+                        log.warning("audit table lacks %s: run scripts/db_setup.sh", ", ".join(missing))
             except Exception as e:  # noqa: BLE001 - any failure: the gateway runs on, file only
                 log.warning("audit database unavailable, writing the file only: %s", e)
         self._task = asyncio.create_task(self._writer())
@@ -97,7 +114,7 @@ class AuditLog:
         try:
             async with self.pool.acquire() as con:
                 if events:
-                    await con.executemany(INSERT, [_row(ev) for ev in events])
+                    await con.executemany(insert_sql(self.columns), [_row(ev, self.columns) for ev in events])
                 if admins:
                     await con.executemany(ADMIN_INSERT, [(a["actor"], a["action"], a["target"],
                                                           json.dumps(a["detail"])) for a in admins])
@@ -117,10 +134,10 @@ class AuditLog:
             await self.pool.close()
 
 
-def _row(ev: dict) -> tuple:
+def _row(ev: dict, columns: tuple[str, ...] = COLUMNS) -> tuple:
     import uuid
     vals = []
-    for c in COLUMNS:
+    for c in columns:
         v = ev.get(c)
         if c == "id":
             v = uuid.UUID(v)

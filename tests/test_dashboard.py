@@ -25,7 +25,8 @@ def login(c, password="correct horse"):
 
 
 def test_pages_need_sign_in(client):
-    for path in ("/api/me", "/api/overview", "/api/events", "/api/users"):
+    for path in ("/api/me", "/api/overview", "/api/events", "/api/users", "/api/policy",
+                 "/api/policy/history", "/api/redteam"):
         assert client.get(path).status_code == 401
 
 

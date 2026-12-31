@@ -7,6 +7,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", ".env.db"), extra="ignore")
 
+    # Name of the security policy these settings make up (gateway/policy.py, Day 11).
+    policy_id: str = "hr-assistant"
+
     # Comma-separated list of keys that client apps use to call the gateway.
     gateway_api_keys: str = Field(..., min_length=16)
 

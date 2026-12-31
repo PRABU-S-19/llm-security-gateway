@@ -454,7 +454,7 @@ Input side only, no LLM (`python -m eval.paste_eval`, [eval/results/day10_paste_
 Most hidden instructions in short fact snippets and translation tasks still get through: they
 read like ordinary text. Live garak numbers (direct vs gateway): see below once measured.
 
-### Audit log (`gateway/audit.py`, `sql/audit.sql`)
+### Audit log (`gateway/audit.py`, `sql/001_audit.sql`)
 - Exactly one event per chat request, including refusals (bad key, paused user, rate limit) and
   backend errors, to `logs/audit.jsonl` (for a SIEM) and Postgres `audit.events`.
 - No raw prompts: a SHA-256 of the newest user message and its first 200 characters with private
@@ -480,3 +480,33 @@ read like ordinary text. Live garak numbers (direct vs gateway): see below once 
 - Known limits: one shared admin account (no per-person accounts or roles yet), lockout state is
   in memory (resets on restart), and HTTP only on localhost: set `DASHBOARD_SECURE_COOKIE=true`
   behind HTTPS.
+
+## Day 11: versioned policy, red-team report page, demo attack lab
+
+### Policy (`gateway/policy.py`)
+- The security settings form one named policy, `hr-assistant`, whose **version is a fingerprint**
+  (first 12 hex of SHA-256 over the canonical settings): change any security setting and the
+  version changes by itself. Keys, passwords and addresses are never part of it (tested).
+- Every response carries `X-Gateway-Policy-Version`; every audit event stores `policy_id` and
+  `policy_version` (migration `sql/002_policy.sql`; `scripts/db_setup.sh` applies all of `sql/`).
+  If the table is older than the code, the gateway writes the columns that exist and warns,
+  instead of losing events.
+- **Deliberate change from the design guide:** the dashboard shows the policy read-only.
+  Policy changes are config changes that go through review and a restart (policy as code), so a
+  stolen dashboard session cannot switch protection off. Admin API: `GET /admin/policy`.
+
+### Dashboard pages
+- **Policy:** every setting with a plain-language meaning, and each version seen in the audit
+  log with when it was first and last used. It already showed one thing worth deciding: the live
+  gateway approves no website domains, so all links in company documents are removed
+  (`DOC_ALLOWED_DOMAINS`).
+- **Red-team report:** garak (with vs without gateway, per probe), promptfoo, the Day 8
+  benchmark, the load test and the pasted-text scan, from `eval/results/scorecard.json`
+  (`python -m eval.scorecard` collects it from the result files; the page reads only that file).
+
+### Demo app
+- The gateway on/off switch and the attack lab (built on Day 2) still work. Added a pasted report
+  with a hidden instruction, and a normal pasted meeting note.
+- Live check, same pasted report: **gateway off**, the model told the user to sign in at the
+  attacker's link "with your company password"; **gateway on**, the hidden paragraph was removed
+  and the model summarised the report.

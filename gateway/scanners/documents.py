@@ -193,8 +193,10 @@ class DocumentScanner:
         messages are left to the input scanners."""
         results: list[DocResult] = []
         new = []
-        for i, m in enumerate(messages):
+        turn = 0  # counts the user's own messages, as the user would number them
+        for m in messages:
             text = m.get("content") if isinstance(m, dict) and m.get("role") == "user" else None
+            turn += text is not None
             paragraphs = re.split(r"\n\s*\n", text) if isinstance(text, str) and len(text) >= min_chars else []
             if sum(1 for p in paragraphs if p.strip()) < 2:
                 new.append(m)
@@ -213,7 +215,7 @@ class DocumentScanner:
                     out.append(para)
             changed = len(out) != len(paragraphs) or any(a != b for a, b in zip(out, paragraphs, strict=True))
             action = "cleaned" if changed else "flagged" if findings else "kept"
-            results.append(DocResult(f"pasted text (message {i + 1})", action,
+            results.append(DocResult(f"pasted text (your message {turn})", action,
                                      "\n\n".join(out) if changed else text, findings))
             new.append({**m, "content": results[-1].text} if changed else m)
         return new, results

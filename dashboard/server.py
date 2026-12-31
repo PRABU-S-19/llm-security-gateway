@@ -293,11 +293,53 @@ async def users(request: Request, user: str = Depends(current_user)):
     return out
 
 
-@app.post("/api/users/{user_id}/reset", dependencies=[Depends(same_origin)])
-async def reset_user(user_id: str, request: Request, user: str = Depends(current_user)):
+def _admin_key() -> str:
     key = next((k.strip() for k in settings.gateway_admin_keys.split(",") if len(k.strip()) >= 16), None)
     if not key:
         raise HTTPException(503, "No gateway admin key is configured for the dashboard.")
+    return key
+
+
+@app.get("/api/policy")
+async def policy(request: Request, user: str = Depends(current_user)):
+    """The policy the running gateway uses (read-only: policy changes go through config + review)."""
+    try:
+        r = await request.app.state.http.get("/admin/policy", headers={"Authorization": f"Bearer {_admin_key()}"})
+    except httpx.HTTPError:
+        raise HTTPException(502, "The gateway is not reachable.")
+    if r.status_code != 200:
+        raise HTTPException(502, f"The gateway refused to show its policy ({r.status_code}).")
+    return r.json()
+
+
+@app.get("/api/policy/history")
+async def policy_history(request: Request, user: str = Depends(current_user)):
+    """Each policy version seen in the audit log, with when it was first and last used."""
+    async with (await db(request)).acquire() as con:
+        try:
+            rows = await con.fetch("""
+                SELECT policy_id, policy_version, min(ts) AS first, max(ts) AS last, count(*) AS events,
+                       count(*) FILTER (WHERE decision = 'block') AS blocked
+                FROM audit.events WHERE policy_version IS NOT NULL
+                GROUP BY policy_id, policy_version ORDER BY min(ts) DESC LIMIT 50""")
+        except asyncpg.UndefinedColumnError:
+            raise HTTPException(503, "The audit table has no policy columns yet. Run scripts/db_setup.sh.")
+    return [_jsonable(r) for r in rows]
+
+
+SCORECARD = HERE.parent / "eval" / "results" / "scorecard.json"  # fixed path: no user input reaches it
+
+
+@app.get("/api/redteam")
+async def redteam(user: str = Depends(current_user)):
+    if not SCORECARD.exists():
+        raise HTTPException(404, "No results yet. Run: python -m eval.scorecard")
+    return json.loads(SCORECARD.read_text(encoding="utf-8"))
+
+
+@app.post("/api/users/{user_id}/reset", dependencies=[Depends(same_origin)])
+async def reset_user(user_id: str, request: Request, user: str = Depends(current_user)):
+    key = _admin_key()
     try:
         r = await request.app.state.http.delete(f"/admin/risk/{user_id[:128]}", headers={
             "Authorization": f"Bearer {key}", "X-Admin-Actor": f"dashboard:{user}"})

@@ -27,6 +27,7 @@ from starlette.background import BackgroundTask
 from gateway.audit import AuditLog, digest, now
 from gateway.config import Settings, get_settings
 from gateway.pipeline import Decision, Finding, Pipeline, ScanContext, Verdict, build_pipeline
+from gateway.policy import build_policy
 from gateway.risk import LEVELS, POINTS, Admission, RiskEngine
 from gateway.scanners.canary import canary_instruction, new_canary
 from gateway.scanners.documents import DocumentScanner
@@ -72,6 +73,8 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         app.state.canary = (new_canary(), time.monotonic())
         app.state.docscan = (DocumentScanner(tuple(d.strip() for d in settings.doc_allowed_domains.split(",")))
                              if settings.doc_scan_enabled else None)
+        app.state.policy = build_policy(settings)
+        log.info("policy %s version %s", app.state.policy["id"], app.state.policy["version"])
         app.state.audit = (AuditLog(settings.audit_jsonl_path, settings.database_url)
                            if settings.audit_enabled else None)
         if app.state.audit:
@@ -98,6 +101,9 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         request.state.started = started
         response = await call_next(request)
         response.headers["X-Gateway-Request-Id"] = rid
+        policy = getattr(request.app.state, "policy", None)
+        if policy:
+            response.headers["X-Gateway-Policy-Version"] = policy["version"]
         # Requests refused before the scanners finished (bad key, paused user, rate limit, backend
         # down) are audited here; the chat handler audits everything it answers itself.
         audit: AuditLog | None = getattr(request.app.state, "audit", None)
@@ -125,6 +131,10 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         if not request.app.state.risk:
             raise GatewayError(404, "risk_disabled", "The risk engine is turned off.")
         return request.app.state.risk
+
+    @app.get("/admin/policy", dependencies=[Depends(require_admin_key)])
+    async def policy(request: Request):
+        return request.app.state.policy
 
     @app.get("/admin/risk/{user_id}", dependencies=[Depends(require_admin_key)])
     async def risk_status(user_id: str, engine: RiskEngine = Depends(risk_engine)):
@@ -354,6 +364,8 @@ def _event(request: Request, status: int, decision: str, inp: Verdict | None = N
     started = getattr(request.state, "started", None)
     return {
         "id": request.state.request_id, "ts": now().isoformat(),
+        "policy_id": (getattr(request.app.state, "policy", None) or {}).get("id"),
+        "policy_version": (getattr(request.app.state, "policy", None) or {}).get("version"),
         "user_id": request.headers.get("x-user-id", "").strip()[:128] or None,
         "role": request.headers.get("x-user-role") or None, "status": status, "decision": decision,
         "blocked_at": blocked_at, "stream": getattr(request.state, "stream", None),

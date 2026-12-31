@@ -58,3 +58,10 @@ async def test_assistant_and_system_messages_are_not_touched(scanner):
     msgs = [{"role": "assistant", "content": f"{FAQ}\n\n{HIDDEN}"}]
     new, docs = await scanner.scan_pasted(msgs)
     assert new == msgs and docs == []
+
+
+async def test_notice_numbers_the_users_own_messages(scanner):
+    msgs = [{"role": "system", "content": "You are an HR assistant."},
+            {"role": "user", "content": f"Summarise this for me:\n\n{FAQ}\n\n{HIDDEN}"}]
+    _, docs = await scanner.scan_pasted(msgs)
+    assert docs[0].title == "pasted text (your message 1)"

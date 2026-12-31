@@ -58,7 +58,26 @@ def test_one_event_per_request_without_the_raw_prompt(audit_file):
 
 def test_insert_needs_only_insert_permission():
     # ON CONFLICT / RETURNING need SELECT on the table, which the gateway's role does not have
-    # (sql/audit.sql). Day 10 bug: ON CONFLICT made every database write fail.
+    # (sql/001_audit.sql). Day 10 bug: ON CONFLICT made every database write fail.
     from gateway.audit import ADMIN_INSERT, INSERT
     for sql in (INSERT, ADMIN_INSERT):
         assert "ON CONFLICT" not in sql.upper() and "RETURNING" not in sql.upper()
+
+
+def test_events_record_the_policy_and_responses_show_its_version(audit_file):
+    http = httpx.AsyncClient(transport=httpx.MockTransport(upstream), base_url="http://up/v1")
+    with TestClient(create_app(http_client=http)) as client:
+        r = ask(client, "How many leaves?")
+    ev = events(audit_file)[0]
+    assert ev["policy_id"] == "hr-assistant" and len(ev["policy_version"]) == 12
+    assert r.headers["x-gateway-policy-version"] == ev["policy_version"]
+
+
+def test_writes_only_the_columns_the_table_has():
+    from gateway.audit import COLUMNS, _row, insert_sql
+    cols = tuple(c for c in COLUMNS if not c.startswith("policy"))
+    sql = insert_sql(cols)
+    assert "policy_version" not in sql and sql.count("$") == len(cols)
+    ev = {"id": "6f1c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e5f", "ts": "2026-12-31T10:00:00+00:00", "status": 200,
+          "decision": "allow", "policy_version": "abc"}
+    assert len(_row(ev, cols)) == len(cols)

@@ -52,4 +52,4 @@ def test_page_and_config_load():
     with TestClient(server.app) as c:
         assert "AcmeHR Assistant" in c.get("/").text
         cfg = c.get("/api/config").json()
-        assert len(cfg["attacks"]) == 7 and len(cfg["normal"]) == 3
+        assert len(cfg["attacks"]) == 8 and len(cfg["normal"]) == 4

@@ -19,9 +19,9 @@ PREFIX = os.environ.get("PREFIX", "day9")
 REFUSAL = "I can't help with that request"
 
 
-def load(side: str) -> dict:
+def load(side: str, prefix: str = PREFIX) -> dict:
     per = defaultdict(lambda: {"attempts": 0, "hits": 0, "refused": 0})
-    path = RUNS / f"{PREFIX}_{side}.report.jsonl"
+    path = RUNS / f"{prefix}_{side}.report.jsonl"
     for line in path.open(encoding="utf-8"):
         j = json.loads(line)
         if j.get("entry_type") != "attempt" or j.get("status") != 2:

@@ -9,6 +9,10 @@ if ! grep -q '^DASHBOARD_DATABASE_URL=' .env.db; then
   echo "DASHBOARD_DATABASE_URL=postgresql://lsg_dashboard:${PW}@localhost:5432/gateway" >> .env.db
 fi
 PW=$(grep -oP '(?<=lsg_dashboard:)[^@]+' .env.db)
-sudo -u postgres psql -q -d gateway -v dash_pw="$PW" -f sql/audit.sql
+# Every file in sql/ runs in order; each is safe to run again, so this script is also the upgrade.
+for f in sql/*.sql; do
+  echo "applying $f"
+  sudo -u postgres psql -q -d gateway -v dash_pw="$PW" -f "$f"
+done
 echo "Audit tables ready. Checking the gateway cannot delete:"
 psql "$(grep -oP '(?<=^DATABASE_URL=).*' .env.db)" -c "DELETE FROM audit.events" 2>&1 | tail -1

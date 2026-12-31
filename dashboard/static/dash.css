@@ -150,3 +150,36 @@ h3 { font-size: 13px; color: var(--slate); font-weight: 500; margin: 14px 0 6px;
 .table td.mono, .table td:last-child { white-space: nowrap; }
 .bar { position: relative; }
 .bar::after { content: ""; position: absolute; left: 85%; top: 0; bottom: 0; width: 1px; background: var(--slate); }
+
+/* policy */
+.pad { padding: 14px 18px 0; margin: 0; }
+h2.pad { padding-bottom: 10px; }
+.policy-head { display: flex; gap: 24px; justify-content: space-between; align-items: start; }
+.policy-head p { margin: 0; max-width: 70ch; }
+.version { display: grid; gap: 4px; text-align: right; flex: none; }
+.version .mono { font-size: 20px; color: var(--teal); }
+.policy-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; }
+.policy-group h3 { margin: 0 0 8px; color: var(--frost); font-size: 14px; font-weight: 600; }
+.setting { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+.setting:first-of-type { border-top: 0; }
+.setting .name { font-weight: 500; }
+.setting .value { font-family: var(--mono); font-size: 12.5px; text-align: right; }
+.setting .why { grid-column: 1 / -1; color: var(--slate); font-size: 12.5px; }
+.value.on { color: var(--green); }
+.value.off { color: var(--coral); }
+.badge-now { color: var(--teal); font-size: 12px; margin-left: 6px; }
+
+/* red-team report */
+.probes { display: grid; gap: 10px; }
+.probe { display: grid; grid-template-columns: minmax(180px, 240px) 1fr; gap: 6px 16px; align-items: center; }
+.probe .label { font-size: 13px; }
+.probe .label small { display: block; color: var(--slate); font-size: 12px; }
+.pair { display: grid; gap: 4px; }
+.hbar { display: grid; grid-template-columns: 1fr 92px; gap: 8px; align-items: center; font-size: 12px; }
+.hbar .track { height: 10px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.hbar .fill { height: 100%; border-radius: 3px; }
+.hbar.direct .fill { background: var(--slate); }
+.hbar.gateway .fill { background: var(--coral); }
+.hbar .n { font-variant-numeric: tabular-nums; color: var(--slate); }
+.legend2 { display: flex; gap: 16px; color: var(--slate); font-size: 12px; margin: 4px 0 12px; }
+.legend2 .sw { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: 6px; }

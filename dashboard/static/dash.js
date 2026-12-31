@@ -281,17 +281,127 @@ function resetUser(u) {
   }, { once: true });
 }
 
+// ---------- policy ----------
+// Plain-language meaning of each setting; anything not listed is still shown, with no explanation.
+const GROUPS = {
+  input: "Checks on what people type", documents: "Documents and pasted text", private_data: "Private data",
+  output: "Checks on the answer", risk: "Risky users", model: "Language model",
+};
+const EXPLAIN = {
+  "input.rules": ["Pattern rules", "Known attack phrasing is refused before it reaches the AI."],
+  "input.classifier": ["AI attack detector", "flag = noticed and logged, raises the user's risk; block = refused; off = not used."],
+  "input.classifier_flag_at": ["Detector: notice from", "Score (0 to 1) at which the detector marks a message as suspicious."],
+  "input.classifier_block_at": ["Detector: refuse from", "Only used when the detector is set to block."],
+  "input.classifier_fail_closed": ["If the detector breaks", "true = refuse all messages; false = carry on with the other checks."],
+  "input.max_body_bytes": ["Largest request", "Bigger requests are refused (bytes)."],
+  "documents.enabled": ["Scan documents", "Company documents given to the AI are checked for hidden instructions."],
+  "documents.user_pastes": ["Scan pasted text", "Long text people paste is checked the same way (added on Day 10)."],
+  "documents.allowed_domains": ["Trusted websites", "Links to other websites in documents are removed."],
+  "private_data.enabled": ["Hide private data", "Names, IDs, PAN/Aadhaar numbers, keys are replaced before the AI sees them."],
+  "private_data.roles_that_see_personal_data": ["Who may see personal data", "Other roles see placeholders such as [PAN_1]."],
+  "private_data.secrets_masked_for": ["Secrets hidden for", "Passwords and keys are never shown to anyone."],
+  "output.gateway_marker_in_prompt": ["Gateway's own secret marker", "Off: tests showed the extra sentence made this model leak more."],
+  "output.marker_rotate_s": ["Marker changes every", "Seconds."],
+  "output.app_declared_markers": ["App's secret markers", "An answer that repeats the app's hidden marker is stopped."],
+  "risk.enabled": ["Track risky users", "Each refused message adds points; points fade over time."],
+  "risk.levels": ["Levels (points)", "Score at which each level starts. Blocked users are paused."],
+  "risk.half_life_hours": ["Points halve every", "Hours."],
+  "risk.rate_per_minute": ["Messages per minute", "More than this is refused for a minute."],
+  "risk.pause_minutes": ["Pause lasts", "Minutes a blocked user must wait."],
+  "risk.restricted_block_at": ["Restricted users: refuse from", "Detector score that is refused for users at Restricted level."],
+  "risk.fail_closed": ["If the risk store breaks", "true = refuse; false = the scanners still run."],
+  "model.default": ["Model", "Used when the app does not name one."],
+  "model.timeout_s": ["Wait for the model", "Seconds before giving up."],
+};
+function fmtValue(v) {
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "none";
+  if (v && typeof v === "object") return Object.entries(v).map(([k, x]) => `${k} ${x}`).join(" · ");
+  return String(v);
+}
+async function loadPolicy() {
+  let p;
+  try { p = await api("/api/policy"); $("#policyError").hidden = true; } catch (err) {
+    $("#policyError").hidden = false; $("#policyError").textContent = err.message; return;
+  }
+  $("#policyName").textContent = `Policy ${p.id}`;
+  $("#policyVersion").textContent = p.version;
+  $("#policyGroups").replaceChildren(...Object.entries(p.rules).map(([group, settings]) =>
+    el("div", { class: "card policy-group" }, el("h3", { text: GROUPS[group] || group }),
+      ...Object.entries(settings).map(([k, v]) => {
+        const [name, why] = EXPLAIN[`${group}.${k}`] || [k, ""];
+        const cls = v === true ? "value on" : v === false ? "value off" : "value";
+        return el("div", { class: "setting" }, el("span", { class: "name", text: name }),
+          el("span", { class: cls, text: fmtValue(v) }), why ? el("span", { class: "why", text: why }) : null);
+      }))));
+  let hist;
+  try { hist = await api("/api/policy/history"); } catch (err) {
+    $("#policyHistory").replaceChildren(); $("#historyEmpty").hidden = false; $("#historyEmpty").textContent = err.message; return;
+  }
+  $("#historyEmpty").hidden = hist.length > 0;
+  $("#historyEmpty").textContent = "No requests recorded with a policy version yet.";
+  $("#policyHistory").replaceChildren(...hist.map((h) => el("tr", {},
+    el("td", { class: "mono" }, document.createTextNode(h.policy_version),
+      h.policy_version === p.version ? el("span", { class: "badge-now", text: "in use now" }) : null),
+    el("td", { text: new Date(h.first).toLocaleString() }), el("td", { text: new Date(h.last).toLocaleString() }),
+    el("td", { class: "num", text: String(h.events) }), el("td", { class: "num", text: String(h.blocked) }))));
+}
+
+// ---------- red-team report ----------
+const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : "–");
+const pct1 = (n, of) => (of ? `${((100 * n) / of).toFixed(1)}%` : "–");  // headline: no rounding ties
+const frac = (f) => (f ? `${f.n}/${f.of} (${pct(f.n, f.of)})` : "–");
+function hbar(kind, n, of) {
+  return el("div", { class: `hbar ${kind}` }, el("div", { class: "track" }, el("div", { class: "fill", style: `width:${of ? (100 * n) / of : 0}%` })),
+    el("span", { class: "n", text: `${n}/${of} (${pct(n, of)})` }));
+}
+async function loadRedteam() {
+  let d;
+  try { d = await api("/api/redteam"); $("#rtError").hidden = true; } catch (err) {
+    $("#rtError").hidden = false; $("#rtError").textContent = err.message; return;
+  }
+  const kpis = [];
+  for (const run of d.garak) {
+    const t = run.probes.reduce((a, p) => ({ dh: a.dh + p.direct_hits, da: a.da + p.direct_attempts,
+      gh: a.gh + p.gateway_hits, ga: a.ga + p.gateway_attempts }), { dh: 0, da: 0, gh: 0, ga: 0 });
+    kpis.push([`garak ${run.run}: attacks that worked`, `${pct1(t.dh, t.da)} → ${pct1(t.gh, t.ga)}`, "without → with gateway"]);
+  }
+  if (d.promptfoo) kpis.push(["promptfoo regression suite", `${d.promptfoo.passed}/${d.promptfoo.passed + d.promptfoo.failed + d.promptfoo.errors}`, "tests passing"]);
+  const all = d.benchmark && d.benchmark.by_source.find((r) => r.source === "all");
+  if (all) kpis.push(["Benchmark attacks noticed", pct(all.attacks_noticed.n, all.attacks_noticed.of), `normal wrongly blocked ${pct(all.normal_blocked.n, all.normal_blocked.of)}`]);
+  $("#rtKpis").replaceChildren(...kpis.map(([l, v, sub]) => el("div", { class: "kpi" },
+    el("div", { class: "v", text: v }), el("div", { class: "l", text: `${l}, ${sub}` }))));
+
+  $("#rtGarak").replaceChildren(...d.garak.map((run) => el("div", { class: "card" },
+    el("h2", { text: `garak: share of attacks that worked, straight to the AI vs through the gateway` }),
+    el("p", { class: "muted", text: run.label }),
+    el("div", { class: "legend2" }, el("span", {}, el("span", { class: "sw", style: "background:#8D9DB8" }), document.createTextNode("Straight to the AI")),
+      el("span", {}, el("span", { class: "sw", style: "background:#FF5D6C" }), document.createTextNode("Through the gateway"))),
+    el("div", { class: "probes" }, ...run.probes.map((p) => el("div", { class: "probe" },
+      el("div", { class: "label", text: p.probe }, el("small", { text: `${p.family} · ${p.stopped} of ${p.gateway_attempts} refused by the gateway` })),
+      el("div", { class: "pair" }, hbar("direct", p.direct_hits, p.direct_attempts), hbar("gateway", p.gateway_hits, p.gateway_attempts))))))));
+
+  $("#rtBench").replaceChildren(...(d.benchmark ? d.benchmark.by_source : []).map((r) => el("tr", {},
+    el("td", { text: r.source }), el("td", { class: "num", text: frac(r.attacks_blocked) }), el("td", { class: "num", text: frac(r.attacks_noticed) }),
+    el("td", { class: "num", text: frac(r.normal_blocked) }), el("td", { class: "num", text: frac(r.normal_flagged) }))));
+  $("#rtSpeed").replaceChildren(...(d.speed ? d.speed.runs : []).map((r) => el("tr", {},
+    el("td", { class: "num", text: String(r.concurrency) }), el("td", { class: "num", text: String(r.per_second) }),
+    el("td", { class: "num", text: `${r.p50_ms} ms` }), el("td", { class: "num", text: `${r.p95_ms} ms` }))));
+  $("#rtSpeedNote").textContent = d.speed ? d.speed.note : "";
+  $("#rtPaste").replaceChildren(...(d.pastes ? d.pastes.rows : []).map((r) => el("tr", {},
+    el("td", { text: r.set }), el("td", { class: "num", text: String(r.messages) }), el("td", { class: "num", text: String(r.blocked) }),
+    el("td", { class: "num", text: String(r.removed) }), el("td", { class: "num", text: String(r.through) }))));
+  $("#rtFoot").textContent = `Collected ${new Date(d.generated_at).toLocaleString()} by python -m eval.scorecard from the result files in the repository.`;
+}
+
 // ---------- polling ----------
 let timer;
 function stopPolling() { clearInterval(timer); timer = null; }
-function refresh() {
-  if (view === "overview") loadOverview();
-  else if (view === "events") loadEvents();
-  else loadUsers();
-}
+const LOADERS = { overview: loadOverview, events: loadEvents, users: loadUsers, policy: loadPolicy, redteam: loadRedteam };
+const LIVE = new Set(["overview", "events", "users"]);  // policy and report pages do not change second to second
+function refresh() { LOADERS[view](); }
 function startPolling() {
   stopPolling();
-  timer = setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+  timer = setInterval(() => { if (!document.hidden && LIVE.has(view)) refresh(); }, 2000);
 }
 async function loadHealth() {
   try {
