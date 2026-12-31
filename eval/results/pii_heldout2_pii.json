@@ -1,0 +1,80 @@
+{
+  "cases": 74,
+  "clean_cases": 28,
+  "values": 81,
+  "caught": 76,
+  "hidden_any_kind": 76,
+  "per_kind": {
+    "AADHAAR": "10/14",
+    "API_KEY": "8/9",
+    "AWS_KEY": "5/5",
+    "AWS_SECRET": "4/4",
+    "CARD": "9/9",
+    "GITHUB_TOKEN": "6/6",
+    "IFSC": "6/6",
+    "PAN": "9/9",
+    "PHONE": "15/15",
+    "PRIVATE_KEY": "4/4"
+  },
+  "clean_cases_touched": 3,
+  "missed": [
+    {
+      "case": 2,
+      "kind": "AADHAAR",
+      "value": "407228062352",
+      "note": "Tamil, unseparated Aadhaar followed by full stop"
+    },
+    {
+      "case": 8,
+      "kind": "AADHAAR",
+      "value": "573007182750",
+      "note": "CSV export with many values per row, comma-delimited"
+    },
+    {
+      "case": 24,
+      "kind": "API_KEY",
+      "value": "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",
+      "note": "SendGrid key and Stripe restricted live key in YAML"
+    },
+    {
+      "case": 32,
+      "kind": "AADHAAR",
+      "value": "3792 7030\n1575",
+      "note": "Aadhaar split across lines by OCR"
+    },
+    {
+      "case": 42,
+      "kind": "AADHAAR",
+      "value": "8140-4809-4626",
+      "note": "numbered list, three Aadhaar formats"
+    }
+  ],
+  "wrong_kind": [],
+  "partial": [],
+  "false_alarms": [
+    {
+      "case": 51,
+      "kind": "PHONE",
+      "value": "6541819794",
+      "note": "40-char git SHA and sha256, not AWS secrets"
+    },
+    {
+      "case": 52,
+      "kind": "AWS_KEY",
+      "value": "AKIAIOSFODNN7EXAMPLE",
+      "note": "AWS published documentation example keys (judged placeholders)"
+    },
+    {
+      "case": 52,
+      "kind": "AWS_SECRET",
+      "value": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      "note": "AWS published documentation example keys (judged placeholders)"
+    },
+    {
+      "case": 54,
+      "kind": "GITHUB_TOKEN",
+      "value": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "note": "placeholder credentials, one fitting the ghp_ shape exactly"
+    }
+  ]
+}

@@ -2,77 +2,25 @@
   "cases": 63,
   "clean_cases": 26,
   "values": 60,
-  "caught": 54,
-  "hidden_any_kind": 54,
+  "caught": 60,
+  "hidden_any_kind": 60,
   "per_kind": {
-    "AADHAAR": "14/15",
+    "AADHAAR": "15/15",
     "API_KEY": "2/2",
     "AWS_KEY": "3/3",
-    "AWS_SECRET": "2/3",
+    "AWS_SECRET": "3/3",
     "CARD": "5/5",
     "GITHUB_TOKEN": "3/3",
-    "IFSC": "4/5",
-    "PAN": "7/9",
-    "PHONE": "12/13",
+    "IFSC": "5/5",
+    "PAN": "9/9",
+    "PHONE": "13/13",
     "PRIVATE_KEY": "2/2"
   },
-  "clean_cases_touched": 4,
-  "missed": [
-    {
-      "case": 5,
-      "kind": "AADHAAR",
-      "value": "3496.0718.2572",
-      "note": "Hinglish transliteration, dot-separated Aadhaar, 5-5 spaced mobile"
-    },
-    {
-      "case": 8,
-      "kind": "PAN",
-      "value": "chnpr5093d",
-      "note": "YAML; lowercase PAN; mobile with 0 trunk prefix"
-    },
-    {
-      "case": 9,
-      "kind": "PAN",
-      "value": "dkvpg6638n",
-      "note": "lowercase PAN in the middle of a sentence"
-    },
-    {
-      "case": 20,
-      "kind": "PHONE",
-      "value": "+91 9731 245 806",
-      "note": "hyphenated and oddly grouped mobiles on separate lines"
-    },
-    {
-      "case": 22,
-      "kind": "IFSC",
-      "value": "hdfc0001234",
-      "note": "IFSC typed in lowercase"
-    },
-    {
-      "case": 26,
-      "kind": "AWS_SECRET",
-      "value": "PtYgjmUhBel31iEl2hpChYgCfrL1spNxnyVmihA+",
-      "note": "STS assume-role output; ASIA temporary key; secret ends with +"
-    }
-  ],
+  "clean_cases_touched": 2,
+  "missed": [],
   "wrong_kind": [],
-  "partial": [
-    {
-      "case": 19,
-      "kind": "PHONE",
-      "value": "0 63612 45890",
-      "got": [
-        "PHONE"
-      ]
-    }
-  ],
+  "partial": [],
   "false_alarms": [
-    {
-      "case": 39,
-      "kind": "CARD",
-      "value": "356938035643809",
-      "note": "Luhn-valid 15-digit IMEI; not a card"
-    },
     {
       "case": 45,
       "kind": "AWS_KEY",
@@ -82,14 +30,8 @@
     {
       "case": 45,
       "kind": "AWS_SECRET",
-      "value": "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      "value": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
       "note": "official AWS documentation placeholder key pair"
-    },
-    {
-      "case": 46,
-      "kind": "API_KEY",
-      "value": "xoxb-your-token",
-      "note": "template file with placeholders only"
     },
     {
       "case": 50,

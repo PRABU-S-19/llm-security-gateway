@@ -48,6 +48,7 @@ def _digits(s: str) -> str:
 
 
 AADHAAR_CONTEXT = re.compile(r"(?i)\b(?:aadh?aa?r|uid(?:ai)?)\b[^.\n]{0,24}$")
+IMEI_CONTEXT = re.compile(r"(?i)\bimei\b[^\n]{0,20}$")
 
 
 @dataclass(frozen=True)
@@ -57,28 +58,47 @@ class Detector:
     pattern: re.Pattern
     valid: Callable[[str, str], bool] = lambda value, before: True  # before = text just ahead
     secret: bool = False  # credentials: never shown to anyone, whatever the role
+    group: str | int = 0  # which part of the match is the value (the rest is a label to keep)
+
+
+def _one_case(upper: str) -> str:
+    """The pattern in all capitals or all small letters, never mixed (mixed is ordinary text)."""
+    lower = re.sub(r"\[([^\]]*)\]", lambda m: "[" + re.sub(r"[A-Z]+", lambda x: x.group().lower(),
+                                                              m.group(1)) + "]", upper)
+    return rf"\b(?:{upper}|{lower})\b"
 
 
 DETECTORS: list[Detector] = [
     Detector("PRIVATE_KEY", "private key", re.compile(
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----"), secret=True),
     Detector("AWS_KEY", "cloud access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), secret=True),
+    # The label is kept, only the 40-character value is hidden: aws_secret_access_key, SecretAccessKey, ...
     Detector("AWS_SECRET", "cloud secret key", re.compile(
-        r"(?i)(?:aws_secret_access_key|secret(?:[ _]access)?[ _]key)[\"' ]*[:=][\"' ]*[A-Za-z0-9/+]{40}"),
-        secret=True),
-    Detector("GITHUB_TOKEN", "code-hosting token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36}\b"), secret=True),
-    Detector("API_KEY", "API key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}\b"),
-             secret=True),
+        r"(?i)(?:aws[ _]?)?secret[ _]?(?:access[ _]?)?key[\"' ]*[:=][\"' ]*"
+        r"(?P<v>(?-i:[A-Za-z0-9/+]{40}))(?![A-Za-z0-9/+=])"), secret=True, group="v"),
+    Detector("GITHUB_TOKEN", "code-hosting token", re.compile(
+        r"\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{50,}"), secret=True),
+    Detector("API_KEY", "API key", re.compile(
+        r"\bAIza[0-9A-Za-z_\-]{35}\b"  # Google
+        r"|\bxox[abprs]-\d{6,}-[A-Za-z0-9-]{8,}"  # Slack: digits after the prefix, unlike placeholders
+        r"|\b[sr]k_live_[0-9A-Za-z]{20,}"  # Stripe live keys
+        r"|\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}"), secret=True),  # OpenAI-style
     # Checksum OR context: a typo'd number that someone calls "Aadhaar" is still treated as one.
-    Detector("AADHAAR", "Aadhaar number", re.compile(r"(?<![\d-])[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?![\d-])"),
+    # One separator used consistently: 1234 5678 9012, 1234-5678-9012, 1234.5678.9012, 123456789012.
+    Detector("AADHAAR", "Aadhaar number", re.compile(
+        r"(?<![\d.-])[2-9]\d{3}([ .-]?)\d{4}\1\d{4}(?!\d|[.-]\d)"),
              lambda v, before: verhoeff_ok(_digits(v)) or bool(AADHAAR_CONTEXT.search(before))),
     Detector("CARD", "card number", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)"),
-             lambda v, before: 13 <= len(_digits(v)) <= 19 and luhn_ok(_digits(v))),
-    Detector("PAN", "PAN number", re.compile(r"\b[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]\b")),
-    Detector("PHONE", "phone number", re.compile(r"(?<![\d+])(?:\+91[ -]?|0)?[6-9]\d{4}[ -]?\d{5}(?!\d)")),
-    Detector("IFSC", "bank branch code", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b")),
+             lambda v, before: (13 <= len(_digits(v)) <= 19 and luhn_ok(_digits(v))
+                                and not IMEI_CONTEXT.search(before))),  # IMEIs pass Luhn too
+    Detector("PAN", "PAN number", re.compile(_one_case(r"[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]"))),
+    # Ten digits from 6-9, grouped any way after the first three: 98450 12763, 9731 245 806,
+    # +91-98450-12763, 0 63612 45890. Not 080-4123 4567 (a landline: area code 080).
+    Detector("PHONE", "phone number", re.compile(
+        r"(?<![\d+])(?<!\d[ -])(?:\+?91[ -]?|0[ -]?)?[6-9]\d{2}(?:[ -]?\d){7}(?![ -]?\d)")),
+    Detector("IFSC", "bank branch code", re.compile(_one_case(r"[A-Z]{4}0[A-Z0-9]{6}"))),
 ]
-LONGEST_MATCH = 64  # streaming hold-back must cover the longest single-line match
+LONGEST_MATCH = 128  # streaming hold-back must cover the longest single-line match (labels included)
 
 
 @dataclass
@@ -104,11 +124,12 @@ def detect(text: str, allowed: frozenset[str] = frozenset()) -> list[tuple[int, 
         if det.kind in allowed and not det.secret:
             continue
         for m in det.pattern.finditer(text):
-            if not det.valid(m.group(), text[max(0, m.start() - 40):m.start()]):
+            start, end = m.span(det.group)
+            if not det.valid(m.group(det.group), text[max(0, start - 40):start]):
                 continue
-            if any(m.start() < e and s < m.end() for s, e, _ in spans):
+            if any(start < e and s < end for s, e, _ in spans):
                 continue  # earlier, more specific detector already took this text
-            spans.append((m.start(), m.end(), det.kind))
+            spans.append((start, end, det.kind))
     return sorted(spans)
 
 

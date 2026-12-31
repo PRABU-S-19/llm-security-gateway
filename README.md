@@ -315,3 +315,28 @@ purpose (a scanner cannot tell a doc example from a pasted real key by context a
 demo's "cloud key" attack uses it), while the author's spec says not to.
 None of the misses has been fixed yet: any fix must be checked on a new blind set, because this
 one is now seen.
+
+### Fixes, measured on a second blind set (`DATASET=pii_heldout2 python -m eval.pii_eval`)
+
+Fixed after the first blind set: lowercase PAN/IFSC (one case throughout, mixed case is
+ignored), Aadhaar with dots (one separator used consistently), any mobile grouping after the
+first three digits (so `080-4123 4567` stays a landline), `0 ` and `91` prefixes, the AWS secret
+under any label style including `SecretAccessKey` (only the 40-character value is hidden,
+the label is kept), IMEI context for cards, Slack tokens must have their digit structure,
+and new formats: Stripe live keys, OpenAI-style keys, GitHub fine-grained tokens. Streaming
+hold-back raised from 64 to 128 characters to cover the longest format.
+
+A second author, who saw neither the shield nor the first set, wrote 74 cases (46 with values):
+
+| | First set (seen, used for the fixes) | Second set (blind) |
+| --- | --- | --- |
+| Values hidden | 60/60 | **76/81 (94%)** |
+| Clean cases changed | 2/26 | 3/28 |
+
+Second-set misses: Aadhaar after a Tamil word, under a CSV column header, under a list heading
+(these three numbers also have wrong check digits, so only context could catch them; the agreed
+rule says a number the writer calls Aadhaar counts, so they were not corrected), an Aadhaar
+split across two lines by OCR, and a SendGrid key (`SG.…`). False alarms: ten digits inside a
+sha256 hex string read as a phone, a `ghp_xxxx…` placeholder, and AWS's documentation example
+keys (hidden on purpose, as before). This set is now seen too; the next round of fixes needs a
+third blind set.

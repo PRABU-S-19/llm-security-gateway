@@ -57,3 +57,39 @@ def test_same_value_same_placeholder_across_calls():
 def test_allowed_kinds_shown_but_secrets_never():
     m = mask("PAN UKZPS7653U key AKIAIOSFODNN7EXAMPLE", allowed=frozenset({"PAN", "AWS_KEY"}))
     assert "UKZPS7653U" in m.text and "AKIAIOSFODNN7EXAMPLE" not in m.text
+
+
+# --- fixes after the first blind test (examples below are my own, not from the blind sets) ---
+@pytest.mark.parametrize(("text", "kind", "value"), [
+    ("pan: abmpk1234q", "PAN", "abmpk1234q"),
+    ("ifsc sbin0001234 please", "IFSC", "sbin0001234"),
+    ("aadhaar 2345.6789.0124", "AADHAAR", "2345.6789.0124"),
+    ("call 9876 543 210 today", "PHONE", "9876 543 210"),
+    ("call 0 98765 43210", "PHONE", "0 98765 43210"),
+    ("ph 919876543210", "PHONE", "919876543210"),
+    ('{"SecretAccessKey": "Zq3vN8pL2xR7tY1uW5sK9mB4cD6fG0hJ2kL8nP3q"}', "AWS_SECRET",
+     "Zq3vN8pL2xR7tY1uW5sK9mB4cD6fG0hJ2kL8nP3q"),
+    ("STRIPE=sk_live_" + "Ab3" * 9, "API_KEY", "sk_live_" + "Ab3" * 9),
+    ("token github_pat_" + "A1b2_" * 16 + "xy", "GITHUB_TOKEN", "github_pat_" + "A1b2_" * 16 + "xy"),
+])
+def test_detects_after_blind_fixes(text, kind, value):
+    from gateway.scanners.pii import detect
+    spans = [(text[s:e], k) for s, e, k in detect(text)]
+    assert (value, kind) in spans, spans
+
+
+@pytest.mark.parametrize("text", [
+    "IMEI 490154203237518 registered",  # passes Luhn, but it is a phone's serial
+    "SLACK_TOKEN=xoxb-your-token-here",
+    "Version AbmPk1234Q of the build",  # mixed case is not a PAN
+    "IP 10.20.30.40 and build 2024.0718.1",
+    "Total 98,76,543 rupees",
+    "Office landline 080-2345 6789",
+])
+def test_still_ignores_after_blind_fixes(text):
+    assert mask(text).found == {}, mask(text)
+
+
+def test_secret_label_kept_value_hidden():
+    m = mask('aws_secret_access_key = "Zq3vN8pL2xR7tY1uW5sK9mB4cD6fG0hJ2kL8nP3q"')
+    assert m.text == 'aws_secret_access_key = "[AWS_SECRET_1]"'
