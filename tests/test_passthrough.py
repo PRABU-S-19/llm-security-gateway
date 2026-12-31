@@ -71,7 +71,7 @@ def test_streams_sse_through():
                                    headers=AUTH) as r:
         text = "".join(r.iter_text())
     assert r.status_code == 200
-    assert '"Hel"' in text and "[DONE]" in text
+    assert '"content": "Hello"' in text and "[DONE]" in text  # held back, then released
 
 
 def test_rejects_oversized_and_malformed_bodies():

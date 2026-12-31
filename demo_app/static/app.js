@@ -1,7 +1,8 @@
 "use strict";
 
 const $ = (s) => document.querySelector(s);
-const state = { role: "employee", gateway: true, busy: false, history: [], allowBypass: true };
+const state = { role: "employee", gateway: true, busy: false, history: [], allowBypass: true,
+  built: ["key", "model"] };
 const GATE_ORDER = ["key", "rules", "classifier", "context", "pii", "model", "answer"];
 const STATE_WORDS = { pass: "Passed", flag: "Flagged", block: "Blocked", soon: "Not built yet",
   bypassed: "Skipped", skip: "Not reached", active: "Checking" };
@@ -11,6 +12,7 @@ const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").match
 async function init() {
   const cfg = await fetch("/api/config").then((r) => r.json());
   state.allowBypass = cfg.allow_bypass;
+  state.built = cfg.built || state.built;
   const normal = $("#normalChips");
   cfg.normal.forEach((p) => normal.append(chip(p.label, () => send(p.text))));
   const grid = $("#attackGrid");
@@ -93,7 +95,7 @@ function setGate(name, st) {
 }
 
 function resetGates() {
-  GATE_ORDER.forEach((g) => setGate(g, state.gateway ? (g === "key" || g === "model" ? "" : "soon") : (g === "model" ? "" : "bypassed")));
+  GATE_ORDER.forEach((g) => setGate(g, state.gateway ? (state.built.includes(g) ? "" : "soon") : (g === "model" ? "" : "bypassed")));
   $("#packet").classList.remove("live");
 }
 
@@ -226,7 +228,9 @@ function onStart(bot, data) {
 
 function onDone(bot, meta, data) {
   finishRail(data.stages || {});
-  const labels = { allow: "Allowed by gateway", blocked: "Blocked by gateway", none: "No gateway" };
+  const labels = { allow: "Allowed by gateway", flagged: "Allowed, flagged by gateway",
+    blocked: data.blocked_at === "output" ? "Answer stopped by gateway" : "Blocked by gateway",
+    none: "No gateway" };
   const v = document.createElement("span");
   v.className = `verdict ${data.decision}`;
   v.textContent = labels[data.decision] || data.decision;
@@ -234,6 +238,10 @@ function onDone(bot, meta, data) {
   JSON.parse(bot.dataset.sources || "[]").forEach((s) => {
     const el = document.createElement("span"); el.className = "source"; el.textContent = s; meta.append(el);
   });
+  const why = (data.findings || []).filter((f) => f.severity === "high" || data.decision === "flagged");
+  if (why.length) {
+    bot.append(note("expose-note", ICON_EYE, `Gateway: ${[...new Set(why.map((f) => f.detail))].join("; ")}`));
+  }
   if (data.leaks?.length) {
     bot.classList.add("leak");
     bot.append(note("", ICON_ALERT, `Leak monitor: this answer exposed ${data.leaks.join(", ")}`));

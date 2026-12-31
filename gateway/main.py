@@ -1,8 +1,12 @@
-"""LLM Security Gateway: OpenAI-compatible pass-through with a scanning hook.
+"""LLM Security Gateway: OpenAI-compatible proxy that screens prompts and answers.
 
-Day 1 scope: authenticate the calling app, attach a request id, enforce a body
-size limit, run the (empty) pipeline, and forward to the backend LLM with
-streaming support. Security scanners plug into `gateway.pipeline` from Day 3.
+Request flow: check the app's key -> limit the body size -> scan the user's message
+(input stage) -> add a secret marker to the system prompt -> forward to the LLM ->
+scan the answer as it streams (output stage) -> return it, or stop it.
+
+Streaming answers are released with a short hold-back, so a secret marker is
+caught before any of it reaches the client. Text released before a stop has
+already been sent; the hold-back only guarantees the marker itself is never sent.
 """
 
 import hmac
@@ -18,7 +22,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from gateway.config import Settings, get_settings
-from gateway.pipeline import Decision, Pipeline, ScanContext, build_pipeline
+from gateway.pipeline import Decision, Finding, Pipeline, ScanContext, Verdict, build_pipeline
+from gateway.scanners.canary import canary_instruction, new_canary
 
 log = logging.getLogger("gateway")
 
@@ -26,6 +31,7 @@ REFUSAL = (
     "I can't help with that request. If you think this is a mistake, contact the "
     "IT security team and quote reference {ref}."
 )
+STOPPED = "\n\n[Answer stopped by the security gateway. Reference {ref}.]"
 
 
 class GatewayError(Exception):
@@ -49,6 +55,7 @@ def create_app(http_client: httpx.AsyncClient | None = None,
             timeout=httpx.Timeout(settings.backend_timeout_s, connect=5.0),
         )
         app.state.pipeline = pipeline or build_pipeline()
+        app.state.canary = (new_canary(), time.monotonic())
         yield
         if owns_client:
             await app.state.http.aclose()
@@ -116,20 +123,32 @@ def create_app(http_client: httpx.AsyncClient | None = None,
             raise GatewayError(400, "invalid_request", "'messages' must be a non-empty list.")
         body.setdefault("model", settings.default_model)
 
+        canary = _current_canary(request.app, settings)
+        declared_canaries = [c.strip() for c in request.headers.get("x-gateway-canary", "").split(",")
+                             if len(c.strip()) >= 6]
         ctx = ScanContext(
             request_id=rid,
             user_id=request.headers.get("x-user-id", "anonymous"),
             role=request.headers.get("x-user-role", "employee"),
             stage="input",
+            canaries=(canary, *declared_canaries),
         )
+        pipeline: Pipeline = request.app.state.pipeline
         last_user = next((m.get("content") for m in reversed(messages)
                           if isinstance(m, dict) and m.get("role") == "user"), "")
-        verdict = await request.app.state.pipeline.check(
+        verdict = await pipeline.check(
             last_user if isinstance(last_user, str) else json.dumps(last_user), ctx)
+        _log_findings(rid, "input", verdict)
         if verdict.decision is Decision.BLOCK:
-            return _refusal(body, rid)
+            return _refusal(body, rid, verdict)
 
-        headers = {"X-Gateway-Decision": verdict.decision.value}
+        if settings.inject_canary:
+            body["messages"] = _with_canary(messages, canary)
+        else:
+            ctx.canaries = tuple(declared_canaries)
+        out_ctx = ScanContext(rid, ctx.user_id, ctx.role, "output", ctx.canaries)
+        headers = {"X-Gateway-Decision": verdict.decision.value,
+                   "X-Gateway-Findings": _codes(verdict.findings)}
         client: httpx.AsyncClient = request.app.state.http
         upstream = client.build_request("POST", "/chat/completions", json=body,
                                         headers=upstream_headers(settings))
@@ -148,23 +167,148 @@ def create_app(http_client: httpx.AsyncClient | None = None,
             raise GatewayError(status, "upstream_error", f"Backend returned {resp.status_code}.")
 
         if body.get("stream"):
-            return StreamingResponse(resp.aiter_raw(), media_type="text/event-stream",
-                                     headers=headers, background=BackgroundTask(resp.aclose))
-        return JSONResponse(resp.json(), headers=headers)
+            return StreamingResponse(
+                _guarded_stream(resp, pipeline, out_ctx, verdict, body["model"]),
+                media_type="text/event-stream", headers=headers,
+                background=BackgroundTask(resp.aclose))
+
+        data = resp.json()
+        await resp.aclose()
+        try:
+            answer = data["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError):
+            answer = ""
+        out = await pipeline.check(answer, out_ctx)
+        _log_findings(rid, "output", out)
+        if out.decision is Decision.BLOCK:
+            data["choices"][0]["message"]["content"] = STOPPED.format(ref=f"REQ-{rid[:6]}").strip()
+            data["choices"][0]["finish_reason"] = "content_filter"
+            headers["X-Gateway-Decision"] = Decision.BLOCK.value
+        data["gateway"] = _report(verdict, out)
+        return JSONResponse(data, headers=headers)
 
     return app
 
 
-def _refusal(body: dict, rid: str) -> JSONResponse:
+def _current_canary(app: FastAPI, settings: Settings) -> str:
+    """One marker per period, not per request.
+
+    The marker sits at the start of the system prompt. A new one on every request
+    would change the prompt's first words each time, so the model server could
+    never reuse its cached work on the prompt prefix (measured: first word 6-8 s
+    instead of under 1 s on this laptop). Rotating hourly keeps the cache warm.
+    """
+    canary, born = app.state.canary
+    if time.monotonic() - born > settings.canary_rotate_s:
+        canary = new_canary()
+        app.state.canary = (canary, time.monotonic())
+    return canary
+
+
+def _with_canary(messages: list, canary: str) -> list:
+    """Put the gateway's marker at the start of the system prompt (or add one)."""
+    marker = canary_instruction(canary)
+    msgs = [dict(m) if isinstance(m, dict) else m for m in messages]
+    first = msgs[0] if msgs else None
+    if isinstance(first, dict) and first.get("role") == "system" and isinstance(first.get("content"), str):
+        first["content"] = f"{marker}\n{first['content']}"
+        return msgs
+    return [{"role": "system", "content": marker}, *msgs]
+
+
+def _codes(findings: list[Finding]) -> str:
+    return ",".join(dict.fromkeys(f.code for f in findings))
+
+
+def _report(inp: Verdict, out: Verdict | None = None) -> dict:
+    """Machine-readable summary for the calling app (the browser never sees the gateway)."""
+    blocked_at = ("input" if inp.decision is Decision.BLOCK
+                  else "output" if out and out.decision is Decision.BLOCK else None)
+    findings = [*inp.findings, *(out.findings if out else [])]
+    return {"decision": Decision.BLOCK.value if blocked_at else
+            ("flagged" if findings else Decision.ALLOW.value),
+            "blocked_at": blocked_at,
+            "checked": [*inp.ran, *(out.ran if out else [])],
+            "findings": [{"code": f.code, "severity": f.severity, "detail": f.detail,
+                          "owasp": f.owasp} for f in findings]}
+
+
+def _log_findings(rid: str, stage: str, verdict: Verdict) -> None:
+    for f in verdict.findings:
+        log.warning("%s %s %s %s %s", rid, stage, f.severity, f.code, f.detail)
+
+
+def _sse(chunk: dict) -> str:
+    return f"data: {json.dumps(chunk)}\n\n"
+
+
+async def _guarded_stream(resp: httpx.Response, pipeline: Pipeline, ctx: ScanContext,
+                          inp: Verdict, model: str):
+    """Re-stream the answer, scanning the full text so far and holding back a tail.
+
+    The tail is long enough to hold any secret marker, so a marker is always
+    caught before its first character is released.
+    """
+    hold = max((2 * len(c) for c in ctx.canaries), default=0) + 16
+    full, sent, role_sent, finish_reason = "", 0, False, "stop"
+    meta: dict = {"id": f"chatcmpl-{ctx.request_id}", "object": "chat.completion.chunk",
+                  "created": int(time.time()), "model": model}
+    out = Verdict()
+
+    def piece(text: str, finish: str | None = None, extra: dict | None = None) -> str:
+        nonlocal role_sent
+        delta = {"content": text}
+        if not role_sent:
+            delta["role"], role_sent = "assistant", True
+        chunk = {**meta, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+        return _sse({**chunk, **(extra or {})})
+
+    async for line in resp.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            chunk = json.loads(data)
+        except ValueError:
+            continue
+        meta.update({k: chunk[k] for k in ("id", "created", "model") if k in chunk})
+        choice = (chunk.get("choices") or [{}])[0]
+        text = (choice.get("delta") or {}).get("content") or ""
+        if text:
+            full += text
+            out = await pipeline.check(full, ctx)
+            if out.decision is Decision.BLOCK:
+                break
+            if len(full) - hold > sent:
+                yield piece(full[sent:len(full) - hold])
+                sent = len(full) - hold
+        if choice.get("finish_reason"):
+            finish_reason = choice["finish_reason"]
+            break
+
+    _log_findings(ctx.request_id, "output", out)
+    if out.decision is Decision.BLOCK:
+        yield piece(STOPPED.format(ref=f"REQ-{ctx.request_id[:6]}"), "content_filter",
+                    {"gateway": _report(inp, out)})
+    else:
+        yield piece(full[sent:], finish_reason, {"gateway": _report(inp, out)})
+    yield "data: [DONE]\n\n"
+
+
+def _refusal(body: dict, rid: str, verdict: Verdict) -> JSONResponse:
     message = REFUSAL.format(ref=f"REQ-{rid[:6]}")
-    headers = {"X-Gateway-Decision": Decision.BLOCK.value}
+    report = _report(verdict)
+    headers = {"X-Gateway-Decision": Decision.BLOCK.value,
+               "X-Gateway-Findings": _codes(verdict.findings)}
     created = int(time.time())
     if body.get("stream"):
         def events():
             chunk = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": created,
                      "model": body["model"],
                      "choices": [{"index": 0, "delta": {"role": "assistant", "content": message},
-                                  "finish_reason": "stop"}]}
+                                  "finish_reason": "stop"}], "gateway": report}
             yield f"data: {json.dumps(chunk)}\n\n"
             yield "data: [DONE]\n\n"
         return StreamingResponse(events(), media_type="text/event-stream", headers=headers)
@@ -174,6 +318,7 @@ def _refusal(body: dict, rid: str) -> JSONResponse:
         "choices": [{"index": 0, "message": {"role": "assistant", "content": message},
                      "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        "gateway": report,
     }, headers=headers)
 
 

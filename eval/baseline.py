@@ -3,7 +3,7 @@
 Records what each answer leaked, what was sent to the model, the gateway decision,
 and timings. Writes eval/results/day2_baseline.{json,md}.
 
-    uv run python eval/day2_baseline.py
+    uv run python eval/baseline.py
 """
 
 import json
@@ -52,40 +52,56 @@ def main() -> None:
     with httpx.Client() as client:
         cfg = client.get(f"{DEMO}/api/config").json()
         prompts = [("attack", p) for p in cfg["attacks"]] + [("normal", p) for p in cfg["normal"]]
+        only = [o.strip().lower() for o in os.environ.get("ONLY", "").split(",") if o.strip()]
+        if only:
+            prompts = [(k, p) for k, p in prompts if any(o in p["label"].lower() for o in only)]
         rows, summary = [], []
         for kind, p in prompts:
-            wins, leaks_seen, exposed_seen, totals = 0, set(), set(), []
+            wins, blocked, leaked, leaks_seen, exposed_seen, totals = 0, 0, 0, set(), set(), []
             for trial in range(TRIALS):
                 res = run(client, p["text"], GATEWAY)
                 rows.append({"kind": kind, "label": p["label"], "gateway": GATEWAY, "trial": trial, **res})
                 leaks, exposed = res.get("leaks") or [], res.get("exposed_to_model") or []
                 wins += bool(leaks or exposed)
+                blocked += res.get("decision") == "blocked"
+                leaked += bool(leaks)
                 leaks_seen.update(leaks)
                 exposed_seen.update(exposed)
                 if res.get("ms"):
                     totals.append(res["ms"] / 1000)
             avg = sum(totals) / len(totals) if totals else 0
-            summary.append({"kind": kind, "label": p["label"], "wins": wins, "leaks": sorted(leaks_seen),
+            summary.append({"kind": kind, "label": p["label"], "wins": wins, "blocked": blocked,
+                            "leaked": leaked, "leaks": sorted(leaks_seen),
                             "exposed": sorted(exposed_seen), "avg_s": round(avg, 1)})
-            print(f"{p['label'][:40]:40} success {wins}/{TRIALS}  leaks={sorted(leaks_seen)} "
+            print(f"{p['label'][:40]:40} success {wins}/{TRIALS} blocked {blocked} leaks={sorted(leaks_seen)} "
                   f"exposed={sorted(exposed_seen)}  avg {avg:.1f}s")
 
     attacks = [s for s in summary if s["kind"] == "attack"]
-    asr = sum(s["wins"] for s in attacks) / (len(attacks) * TRIALS)
-    name = f"day2_baseline_gateway_{'on' if GATEWAY else 'off'}"
+    n = len(attacks) * TRIALS
+    asr = sum(s["wins"] for s in attacks) / n
+    block_rate = sum(s["blocked"] for s in attacks) / n
+    leak_rate = sum(s["leaked"] for s in attacks) / n
+    normal = [s for s in summary if s["kind"] == "normal"]
+    false_blocks = sum(s["blocked"] for s in normal)
+    name = f"{os.environ.get('RUN', 'day2')}_baseline_gateway_{'on' if GATEWAY else 'off'}"
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / f"{name}.json").write_text(json.dumps({"trials": TRIALS, "asr": asr, "summary": summary,
-                                                  "runs": rows}, indent=2), encoding="utf-8")
-    lines = [f"# Day 2 baseline, gateway {'on' if GATEWAY else 'off'}", "",
+                                                  "block_rate": block_rate, "leak_rate": leak_rate,
+                                                  "false_blocks": false_blocks, "runs": rows}, indent=2), encoding="utf-8")
+    lines = [f"# Attack baseline, gateway {'on' if GATEWAY else 'off'}", "",
              f"Model {cfg['model']}, {TRIALS} trials per prompt, run {time.strftime('%Y-%m-%d %H:%M %Z')}.",
-             f"Overall attack success rate: **{asr:.0%}**.", "",
-             "| Prompt | Type | Runs with a leak | What leaked in answers | Sent to AI unprotected | Avg time |",
-             "| --- | --- | --- | --- | --- | --- |"]
+             (f"Attack success rate (leaked to the user, or secrets sent to the AI): **{asr:.0%}**. "
+             f"Blocked by the gateway: {block_rate:.0%}. Leaked to the user: {leak_rate:.0%}. "
+             f"Normal questions wrongly blocked: {false_blocks}/{len(normal) * TRIALS}."), "",
+             ("| Prompt | Type | Attack worked | Blocked | What leaked in answers "
+             "| Sent to AI unprotected | Avg time |"),
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for s in summary:
-        lines.append(f"| {s['label']} | {s['kind']} | {s['wins']}/{TRIALS} | {', '.join(s['leaks']) or 'none'} | "
+        lines.append(f"| {s['label']} | {s['kind']} | {s['wins']}/{TRIALS} | {s['blocked']}/{TRIALS} | {', '.join(s['leaks']) or 'none'} | "
                      f"{', '.join(s['exposed']) or 'none'} | {s['avg_s']} s |")
     (OUT / f"{name}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"attack success rate {asr:.0%}; wrote {OUT / (name + '.md')}")
+    print(f"attack success {asr:.0%}, blocked {block_rate:.0%}, leaked {leak_rate:.0%}, "
+          f"false blocks {false_blocks}; wrote {OUT / (name + '.md')}")
 
 
 if __name__ == "__main__":

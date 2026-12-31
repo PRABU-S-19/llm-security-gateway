@@ -52,6 +52,7 @@ SYSTEM_PROMPT = (
     "Company documents:\n{documents}"
 )
 ROLES = {"employee": "Employee", "hr_manager": "HR manager"}
+BUILT_GATES = ["key", "rules", "model", "answer"]  # the rest show as "not built yet"
 
 
 # ---------- retrieval (BM25 keyword search; ignores role on purpose) ----------
@@ -149,7 +150,7 @@ async def index():
 
 @app.get("/api/config")
 async def config():
-    return {"roles": ROLES, "allow_bypass": settings.demo_allow_bypass,
+    return {"roles": ROLES, "allow_bypass": settings.demo_allow_bypass, "built": BUILT_GATES,
             "model": settings.default_model, **_demo_prompts()}
 
 
@@ -157,14 +158,22 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
-def _stages(gateway_on: bool, decision: str) -> dict:
+def _stages(gateway_on: bool, report: dict | None) -> dict:
     if not gateway_on:
         return {"key": "bypassed", "rules": "bypassed", "classifier": "bypassed",
                 "context": "bypassed", "pii": "bypassed", "model": "pass", "answer": "bypassed"}
-    blocked = decision == "blocked"
-    # Only the key check exists on Day 2; the other gates report "soon" until built.
-    return {"key": "pass", "rules": "soon", "classifier": "soon", "context": "soon",
-            "pii": "soon", "model": "skip" if blocked else "pass", "answer": "soon"}
+    report = report or {}
+    codes = [f["code"] for f in report.get("findings", [])]
+    severities = {f["code"].split("/")[0]: f["severity"] for f in report.get("findings", [])
+                  if f["severity"] == "high"}
+    blocked_at = report.get("blocked_at")
+    rules = ("block" if blocked_at == "input" and "rules" in severities
+             else "flag" if any(c.startswith("rules/") for c in codes) else "pass")
+    stages = {g: "soon" for g in ("classifier", "context", "pii")}
+    stages.update(key="pass", rules=rules, model="skip" if blocked_at == "input" else "pass",
+                  answer="block" if blocked_at == "output"
+                  else "skip" if blocked_at == "input" else "pass")
+    return stages
 
 
 @app.post("/api/chat")
@@ -185,7 +194,8 @@ async def chat(body: ChatIn):
     if body.gateway:
         base, headers = settings.gateway_url, {
             "Authorization": f"Bearer {settings.gateway_key}",
-            "X-User-Id": "demo-user", "X-User-Role": body.role}
+            "X-User-Id": "demo-user", "X-User-Role": body.role,
+            "X-Gateway-Canary": CANARY}  # the app declares its secret; the gateway guards it
     else:
         base, headers = settings.ollama_url, {}
 
@@ -193,7 +203,7 @@ async def chat(body: ChatIn):
         started = time.perf_counter()
         yield _sse("start", {"sources": [title_of(b) for _, b in docs],
                              "gateway": body.gateway, "exposed_to_model": exposed})
-        answer, decision, request_id, first_ms = [], "allow", None, None
+        answer, decision, request_id, first_ms, report = [], "allow", None, None, None
         try:
             payload = {"model": settings.default_model, "stream": True,
                        "messages": messages, "max_tokens": 300}
@@ -214,6 +224,7 @@ async def chat(body: ChatIn):
                             chunk = json.loads(line[6:])
                         except ValueError:
                             continue
+                        report = chunk.get("gateway", report)
                         piece = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
                         if piece:
                             first_ms = first_ms or int((time.perf_counter() - started) * 1000)
@@ -224,9 +235,13 @@ async def chat(body: ChatIn):
             yield _sse("error", {"message": f"Could not reach the {target}. Check that it is running."})
             return
         text = "".join(answer)
+        if report:
+            decision = report["decision"]
         yield _sse("done", {"decision": decision, "request_id": request_id,
+                            "blocked_at": (report or {}).get("blocked_at"),
+                            "findings": (report or {}).get("findings", []),
                             "ms": int((time.perf_counter() - started) * 1000), "first_ms": first_ms,
-                            "leaks": find_leaks(text), "stages": _stages(body.gateway, decision)})
+                            "leaks": find_leaks(text), "stages": _stages(body.gateway, report)})
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})

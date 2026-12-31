@@ -129,6 +129,7 @@ body[data-gateway="off"] .guard-thumb { left: 3px; }
 .verdict.allow { color: var(--teal); }
 .verdict.blocked { color: var(--coral); }
 .verdict.none { color: var(--coral); }
+.verdict.flagged, #rDecision.flagged { color: var(--amber); }
 .error-text { color: #FFC2C8; }
 
 /* ---------- composer ---------- */

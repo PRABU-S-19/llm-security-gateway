@@ -17,6 +17,20 @@ class Settings(BaseSettings):
     backend_timeout_s: float = 60.0
 
     max_body_bytes: int = 64 * 1024
+    canary_rotate_s: int = 3600  # how often the gateway's secret marker changes
+    # Add the gateway's own marker to the system prompt. OFF by default: an A/B test
+    # (eval/results/ab_marker_*) showed the extra sentence made llama3.2:1b leak MORE
+    # (13/40 vs 5/40 answers, p=0.03). App-declared markers (X-Gateway-Canary) still work.
+    inject_canary: bool = False
+
+    # Intent classifier (Day 4). Fail-open by default for local development: if the
+    # model is missing, the other gates still run. Set CLASSIFIER_FAIL_CLOSED=true in
+    # production so a broken classifier blocks traffic instead of silently skipping.
+    classifier_enabled: bool = True
+    classifier_model_dir: str = "~/.cache/llm-security-gateway/prompt-injection-v2"
+    classifier_block_at: float = 0.9
+    classifier_flag_at: float = 0.5
+    classifier_fail_closed: bool = False
     database_url: str = ""
     redis_url: str = "redis://127.0.0.1:6379/0"
 
