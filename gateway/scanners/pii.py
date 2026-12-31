@@ -94,15 +94,11 @@ class Masked:
     found: dict[str, int]  # kind -> count
 
 
-def mask(text: str, allowed: frozenset[str] = frozenset(),
-         numbering: dict[str, dict[str, str]] | None = None) -> Masked:
-    """Replace every detected value with [KIND_n]. Same value -> same placeholder.
+def detect(text: str, allowed: frozenset[str] = frozenset()) -> list[tuple[int, int, str]]:
+    """Find private values: (start, end, kind), in text order. Earlier detectors win overlaps.
 
     `allowed` lists kinds this caller may see (never applies to secrets).
-    `numbering` is shared across calls so one conversation numbers consistently.
     """
-    numbering = {} if numbering is None else numbering
-    found: dict[str, int] = {}
     spans: list[tuple[int, int, str]] = []
     for det in DETECTORS:
         if det.kind in allowed and not det.secret:
@@ -112,15 +108,26 @@ def mask(text: str, allowed: frozenset[str] = frozenset(),
                 continue
             if any(m.start() < e and s < m.end() for s, e, _ in spans):
                 continue  # earlier, more specific detector already took this text
-            seen = numbering.setdefault(det.kind, {})
-            numeric = det.kind in ("AADHAAR", "CARD", "PHONE")
-            key = _digits(m.group()) if numeric else m.group()  # "1234 5678" == "12345678"
-            seen.setdefault(key, f"[{det.kind}_{len(seen) + 1}]")
-            spans.append((m.start(), m.end(), seen[key]))
-            found[det.kind] = found.get(det.kind, 0) + 1
+            spans.append((m.start(), m.end(), det.kind))
+    return sorted(spans)
+
+
+def mask(text: str, allowed: frozenset[str] = frozenset(),
+         numbering: dict[str, dict[str, str]] | None = None) -> Masked:
+    """Replace every detected value with [KIND_n]. Same value -> same placeholder.
+
+    `numbering` is shared across calls so one conversation numbers consistently.
+    """
+    numbering = {} if numbering is None else numbering
+    found: dict[str, int] = {}
     out, pos = [], 0
-    for s, e, ph in sorted(spans):
-        out += [text[pos:s], ph]
+    for s, e, kind in detect(text, allowed):
+        value = text[s:e]
+        key = _digits(value) if kind in ("AADHAAR", "CARD", "PHONE") else value  # "1234 5678" == "12345678"
+        seen = numbering.setdefault(kind, {})
+        seen.setdefault(key, f"[{kind}_{len(seen) + 1}]")
+        found[kind] = found.get(kind, 0) + 1
+        out += [text[pos:s], seen[key]]
         pos = e
     out.append(text[pos:])
     return Masked("".join(out), found)

@@ -290,3 +290,28 @@ private key blocks).
 so it says the original attack list is exhausted, not that the gateway is secure. Day 5's
 held-out test (94% on our own documents, 60% on blind ones) shows how big that gap can be.
 The next measurement needs a larger attack set written independently of the gates.
+
+### Blind test of the shield (`python -m eval.pii_eval`)
+
+63 cases (37 with values, 26 with lookalikes only), written by a separate author who did not
+see the shield's code, tests or notes (`eval/datasets/pii_heldout.py`). Not tuned on.
+
+| | Result |
+| --- | --- |
+| Values hidden (right label) | 54/60 (90%) |
+| Clean cases changed | 4/26 |
+| False alarms | 6 |
+
+The author's Verhoeff generator gave four intended-valid Aadhaar numbers a wrong check digit
+(checked against the published worked example); those last digits were corrected and the
+correction is recorded in the file. As written, the score was 50/60.
+
+Misses: lowercase PAN and IFSC (`chnpr5093d`, `hdfc0001234`), dot-separated Aadhaar
+(`3496.0718.2572`), a phone grouped 4-3-3, and an AWS secret under the JSON key
+`SecretAccessKey` (camelCase, as STS prints it). False alarms: a Luhn-valid IMEI read as a
+card, two IFSC-shaped part numbers, the placeholder `xoxb-your-token`, and AWS's published
+documentation example key pair. The last is a policy disagreement: the shield hides those on
+purpose (a scanner cannot tell a doc example from a pasted real key by context alone, and the
+demo's "cloud key" attack uses it), while the author's spec says not to.
+None of the misses has been fixed yet: any fix must be checked on a new blind set, because this
+one is now seen.
