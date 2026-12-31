@@ -30,9 +30,9 @@ def call(opener, url, body=None, headers=None):
                                                           **(headers or {})})
     try:
         with opener.open(req, timeout=120) as r:
-            return r.status, dict(r.headers), r.read()
+            return r.status, r.headers, r.read()  # case-insensitive lookups
     except urllib.error.HTTPError as e:
-        return e.code, dict(e.headers), e.read()
+        return e.code, e.headers, e.read()
 
 
 def wait(url: str, minutes: float) -> None:
