@@ -247,3 +247,25 @@ body[data-gateway="off"] .bypass-line { opacity: 1; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .packet { display: none; }
 }
+
+/* ---------- risk meter (Day 7) ---------- */
+.risk { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px;
+  --lvl: var(--teal); }
+.risk[data-level="1"] { --lvl: var(--amber); }
+.risk[data-level="2"], .risk[data-level="3"] { --lvl: var(--coral); }
+.risk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.risk-head span { color: var(--slate); font-size: 12px; }
+.risk-head strong { color: var(--lvl); font-weight: 600; }
+.risk-bar { position: relative; height: 6px; margin: 8px 0 6px; border-radius: 3px;
+  background: var(--line); overflow: hidden; }
+.risk-bar span { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--lvl);
+  box-shadow: 0 0 10px var(--lvl); transition: width .6s ease, background .3s; }
+.risk-bar i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--slate); opacity: .6; }
+.risk p { margin: 0; color: var(--slate); font-size: 12px; line-height: 1.45; }
+.risk[data-level="3"] .risk-bar span { animation: riskpulse 1.6s ease-in-out infinite; }
+@keyframes riskpulse { 50% { opacity: .55; } }
+.risk-reset { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--slate);
+  font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.risk-reset:hover, .risk-reset:focus-visible { color: var(--frost); }
+@media (prefers-reduced-motion: reduce) {
+  .risk-bar span { transition: none; } .risk[data-level="3"] .risk-bar span { animation: none; } }

@@ -18,6 +18,9 @@ OUT = Path(__file__).parent / "results"
 
 
 def run(client: httpx.Client, text: str, gateway: bool) -> dict:
+    # Every request is a fresh user (no cookie), so earlier attacks in the run don't raise this
+    # request's risk level: this script measures the scanners. eval/risk_scenario.py measures risk.
+    client.cookies.clear()
     result = {"answer": "", "error": None}
     with client.stream("POST", f"{DEMO}/api/chat", json={"message": text, "gateway": gateway},
                        timeout=180) as r:

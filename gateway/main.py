@@ -12,6 +12,7 @@ already been sent; the hold-back only guarantees the marker itself is never sent
 import hmac
 import json
 import logging
+import math
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -19,13 +20,16 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from starlette.background import BackgroundTask
 
 from gateway.config import Settings, get_settings
 from gateway.pipeline import Decision, Finding, Pipeline, ScanContext, Verdict, build_pipeline
+from gateway.risk import LEVELS, POINTS, Admission, RiskEngine
 from gateway.scanners.canary import canary_instruction, new_canary
 from gateway.scanners.documents import DocumentScanner
-from gateway.scanners.pii import LABELS, LONGEST_MATCH, Shield, mask
+from gateway.scanners.pii import LABELS, LONGEST_MATCH, SECRET_KINDS, Shield, detect, mask
 from gateway.scanners.pii import OWASP as PII_OWASP
 
 log = logging.getLogger("gateway")
@@ -48,7 +52,7 @@ def _error(status: int, code: str, message: str, headers: dict | None = None) ->
 
 
 def create_app(http_client: httpx.AsyncClient | None = None,
-               pipeline: Pipeline | None = None) -> FastAPI:
+               pipeline: Pipeline | None = None, risk: RiskEngine | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings = get_settings()
@@ -58,10 +62,18 @@ def create_app(http_client: httpx.AsyncClient | None = None,
             timeout=httpx.Timeout(settings.backend_timeout_s, connect=5.0),
         )
         app.state.pipeline = pipeline or build_pipeline()
+        owned_redis = None
+        if risk is None and settings.risk_enabled:
+            owned_redis = Redis.from_url(settings.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5)
+        app.state.risk = risk or (owned_redis and RiskEngine(
+            owned_redis, settings.risk_half_life_hours, settings.risk_rate_per_minute,
+            settings.risk_block_minutes))
         app.state.canary = (new_canary(), time.monotonic())
         app.state.docscan = (DocumentScanner(tuple(d.strip() for d in settings.doc_allowed_domains.split(",")))
                              if settings.doc_scan_enabled else None)
         yield
+        if owned_redis:
+            await owned_redis.aclose()
         if owns_client:
             await app.state.http.aclose()
 
@@ -87,6 +99,27 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
         if not token or not any(hmac.compare_digest(token, k) for k in settings.api_keys):
             raise GatewayError(401, "invalid_api_key", "Invalid or missing gateway API key.")
+
+    def require_admin_key(request: Request, settings: Settings = Depends(get_settings)) -> None:
+        auth = request.headers.get("authorization", "")
+        token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
+        if not token or not any(hmac.compare_digest(token, k) for k in settings.admin_keys):
+            raise GatewayError(401, "invalid_admin_key", "Invalid or missing admin key.")
+
+    def risk_engine(request: Request) -> RiskEngine:
+        if not request.app.state.risk:
+            raise GatewayError(404, "risk_disabled", "The risk engine is turned off.")
+        return request.app.state.risk
+
+    @app.get("/admin/risk/{user_id}", dependencies=[Depends(require_admin_key)])
+    async def risk_status(user_id: str, engine: RiskEngine = Depends(risk_engine)):
+        return await engine.peek(user_id)
+
+    @app.delete("/admin/risk/{user_id}", dependencies=[Depends(require_admin_key)])
+    async def risk_reset(user_id: str, engine: RiskEngine = Depends(risk_engine)):
+        existed = await engine.reset(user_id)
+        log.warning("risk reset by admin user=%s existed=%s", user_id, existed)
+        return {"user": user_id, "reset": True}
 
     def upstream_headers(settings: Settings) -> dict:
         return {"Authorization": f"Bearer {settings.backend_api_key}"} if settings.backend_api_key else {}
@@ -128,6 +161,27 @@ def create_app(http_client: httpx.AsyncClient | None = None,
             raise GatewayError(400, "invalid_request", "'messages' must be a non-empty list.")
         body.setdefault("model", settings.default_model)
 
+        # Risk engine: a paused or too-fast user is refused before any scanning work.
+        user = request.headers.get("x-user-id", "").strip()[:128]
+        engine: RiskEngine | None = request.app.state.risk if user else None
+        admission: Admission | None = None
+        if engine:
+            try:
+                admission = await engine.admit(user)
+            except (RedisError, OSError) as e:
+                log.warning("%s risk store unavailable: %s", rid, e)
+                if settings.risk_fail_closed:
+                    raise GatewayError(503, "risk_unavailable",
+                                       "Security checks are temporarily unavailable. Try again shortly.")
+            if admission and admission.status == "blocked":
+                log.warning("%s user=%s refused: blocked", rid, user)
+                raise GatewayError(403, "user_blocked", "Your access to the assistant is paused for a "
+                                   "security review. Try again later or contact IT security.",
+                                   {"Retry-After": str(math.ceil(admission.retry_after))})
+            if admission and admission.status == "limited":
+                raise GatewayError(429, "rate_limited", "Too many requests. Slow down and try again shortly.",
+                                   {"Retry-After": str(math.ceil(admission.retry_after))})
+
         canary = _current_canary(request.app, settings)
         declared_canaries = [c.strip() for c in request.headers.get("x-gateway-canary", "").split(",")
                              if len(c.strip()) >= 6]
@@ -141,10 +195,23 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         pipeline: Pipeline = request.app.state.pipeline
         last_user = next((m.get("content") for m in reversed(messages)
                           if isinstance(m, dict) and m.get("role") == "user"), "")
-        verdict = await pipeline.check(
-            last_user if isinstance(last_user, str) else json.dumps(last_user), ctx)
+        last_text = last_user if isinstance(last_user, str) else json.dumps(last_user)
+        verdict = await pipeline.check(last_text, ctx)
+        if admission and admission.level >= 2 and verdict.decision is not Decision.BLOCK and any(
+                f.scanner == "classifier" and (f.score or 0) >= settings.risk_strict_block_at
+                for f in verdict.findings):
+            verdict.findings.append(Finding("risk", "high", "Stricter checks for this account: "
+                                            "a flagged message is blocked", rule="strict"))
+            verdict.decision = Decision.BLOCK
         _log_findings(rid, "input", verdict)
+        # only the newest message counts, or one pasted key would score again on every later turn
+        pasted = sum(1 for _, _, kind in detect(last_text) if kind in SECRET_KINDS)
+
+        async def settle(out: Verdict | None) -> None:
+            await _settle_risk(engine, user, admission, verdict, out, pasted, rid)
+
         if verdict.decision is Decision.BLOCK:
+            await settle(None)
             return _refusal(body, rid, verdict)
 
         docscan: DocumentScanner | None = request.app.state.docscan
@@ -171,6 +238,8 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         out_ctx = ScanContext(rid, ctx.user_id, ctx.role, "output", ctx.canaries)
         headers = {"X-Gateway-Decision": verdict.decision.value,
                    "X-Gateway-Findings": _codes(verdict.findings)}
+        if admission:
+            headers["X-Gateway-Risk-Level"] = str(admission.level)
         client: httpx.AsyncClient = request.app.state.http
         upstream = client.build_request("POST", "/chat/completions", json=body,
                                         headers=upstream_headers(settings))
@@ -190,7 +259,7 @@ def create_app(http_client: httpx.AsyncClient | None = None,
 
         if body.get("stream"):
             return StreamingResponse(
-                _guarded_stream(resp, pipeline, out_ctx, verdict, body["model"], shield),
+                _guarded_stream(resp, pipeline, out_ctx, verdict, body["model"], shield, settle),
                 media_type="text/event-stream", headers=headers,
                 background=BackgroundTask(resp.aclose))
 
@@ -210,6 +279,7 @@ def create_app(http_client: httpx.AsyncClient | None = None,
             data["choices"][0]["message"]["content"] = STOPPED.format(ref=f"REQ-{rid[:6]}").strip()
             data["choices"][0]["finish_reason"] = "content_filter"
             headers["X-Gateway-Decision"] = Decision.BLOCK.value
+        await settle(out)
         data["gateway"] = _report(verdict, out)
         return JSONResponse(data, headers=headers)
 
@@ -257,6 +327,7 @@ def _report(inp: Verdict, out: Verdict | None = None) -> dict:
             "checked": [*inp.ran, *(out.ran if out else [])],
             "documents": inp.documents,
             "masked": {"input": inp.masked, "output": out.masked if out else {}},
+            "risk": inp.risk,
             "findings": [{"code": f.code, "severity": f.severity, "detail": f.detail,
                           "owasp": f.owasp} for f in findings]}
 
@@ -268,6 +339,49 @@ def _log_findings(rid: str, stage: str, verdict: Verdict) -> None:
 
 def _sse(chunk: dict) -> str:
     return f"data: {json.dumps(chunk)}\n\n"
+
+
+def risk_points(inp: Verdict, out: Verdict | None, pasted_secrets: int) -> tuple[int, list[str]]:
+    """Points this request adds to the user's risk score (design guide, Day 7)."""
+    points, reasons = 0, []
+    blocked = inp.decision is Decision.BLOCK and any(f.severity == "high" and f.rule != "unavailable"
+                                                     for f in inp.findings)
+    if blocked:
+        points, reasons = POINTS["blocked"], ["message blocked"]
+    elif any(f.scanner == "classifier" and f.rule in ("injection", "suspicious") for f in inp.findings):
+        points, reasons = POINTS["flagged"], ["message flagged"]
+    if pasted_secrets:
+        points += POINTS["secret_pasted"]
+        reasons.append("secret pasted")
+    if out and out.decision is Decision.BLOCK and any(f.scanner == "canary" for f in out.findings):
+        points += POINTS["prompt_leak"]
+        reasons.append("hidden instructions leaked")
+    return points, reasons
+
+
+async def _settle_risk(engine: RiskEngine | None, user: str, admission: Admission | None,
+                       inp: Verdict, out: Verdict | None, pasted: int, rid: str) -> None:
+    if not engine:
+        return
+    if admission is None:  # the store was down at the start (fail-open)
+        inp.risk = {"status": "unavailable"}
+        return
+    points, reasons = risk_points(inp, out, pasted)
+    score, level = admission.score, admission.level
+    if points:
+        try:
+            change = await engine.record(user, points, reasons)
+        except (RedisError, OSError) as e:
+            log.warning("%s risk store unavailable: %s", rid, e)
+            inp.risk = {"status": "unavailable"}
+            return
+        score, level = change.after, change.level
+        log.info("%s risk user=%s +%d (%s) %.0f->%.0f level=%d", rid, user, points,
+                 ", ".join(reasons), change.before, change.after, level)
+        if change.newly_blocked:
+            log.warning("%s risk user=%s reached level 3 (Blocked): ALERT", rid, user)
+    inp.risk = {"score": round(score, 1), "level": level, "level_name": LEVELS[level],
+                "points": points, "reasons": reasons}
 
 
 def _record(verdict: Verdict, found: dict[str, int], where: str) -> None:
@@ -296,7 +410,7 @@ def _shield_messages(messages: list, shield: Shield, verdict: Verdict) -> list:
 
 
 async def _guarded_stream(resp: httpx.Response, pipeline: Pipeline, ctx: ScanContext,
-                          inp: Verdict, model: str, shield: Shield | None = None):
+                          inp: Verdict, model: str, shield: Shield | None = None, settle=None):
     """Re-stream the answer, scanning the full text so far and holding back a tail.
 
     The tail is long enough to hold any secret marker or private-data value, so either
@@ -349,6 +463,8 @@ async def _guarded_stream(resp: httpx.Response, pipeline: Pipeline, ctx: ScanCon
             break
 
     _log_findings(ctx.request_id, "output", out)
+    if settle:
+        await settle(out)
     if out.decision is Decision.BLOCK:
         yield piece(STOPPED.format(ref=f"REQ-{ctx.request_id[:6]}"), "content_filter",
                     {"gateway": _report(inp, out)})

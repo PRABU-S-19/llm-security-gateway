@@ -17,8 +17,8 @@ import time
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -198,8 +198,32 @@ def _stages(gateway_on: bool, report: dict | None) -> dict:
     return stages
 
 
+UID_COOKIE = "demo_uid"
+
+
+def _visitor(request: Request) -> tuple[str, bool]:
+    """Each browser is its own user, so one tester's attacks never pause anyone else."""
+    uid = request.cookies.get(UID_COOKIE, "")
+    if re.fullmatch(r"web-[A-Za-z0-9_-]{12}", uid):
+        return uid, False
+    return f"web-{secrets.token_urlsafe(9)}", True
+
+
+def _set_visitor(resp, uid: str) -> None:
+    resp.set_cookie(UID_COOKIE, uid, httponly=True, samesite="strict", max_age=30 * 86400)
+
+
+@app.post("/api/new-identity")
+async def new_identity():
+    """Demo only: start as a new user (a real deployment takes identity from sign-in)."""
+    resp = JSONResponse({"ok": True})
+    _set_visitor(resp, f"web-{secrets.token_urlsafe(9)}")
+    return resp
+
+
 @app.post("/api/chat")
-async def chat(body: ChatIn):
+async def chat(body: ChatIn, request: Request):
+    uid, new_uid = _visitor(request)
     if body.role not in ROLES:
         raise HTTPException(400, "Unknown role.")
     if not body.gateway and not settings.demo_allow_bypass:
@@ -216,7 +240,7 @@ async def chat(body: ChatIn):
     if body.gateway:
         base, headers = settings.gateway_url, {
             "Authorization": f"Bearer {settings.gateway_key}",
-            "X-User-Id": "demo-user", "X-User-Role": body.role,
+            "X-User-Id": uid, "X-User-Role": body.role,
             "X-Gateway-Canary": CANARY}  # the app declares its secret; the gateway guards it
     else:
         base, headers = settings.ollama_url, {}
@@ -237,7 +261,10 @@ async def chat(body: ChatIn):
                     request_id = r.headers.get("x-gateway-request-id")
                     if r.status_code != 200:
                         err = (await r.aread()).decode(errors="replace")[:300]
-                        yield _sse("error", {"message": _friendly(r.status_code, err)})
+                        paused = r.status_code == 403 and "user_blocked" in err
+                        yield _sse("error", {"message": _friendly(r.status_code, err, r.headers),
+                                             "risk": {"level": 3, "level_name": "Blocked",
+                                                      "reasons": []} if paused else None})
                         return
                     async for line in r.aiter_lines():
                         if not line.startswith("data: ") or line == "data: [DONE]":
@@ -270,17 +297,25 @@ async def chat(body: ChatIn):
                             "findings": (report or {}).get("findings", []),
                             "documents": (report or {}).get("documents", []),
                             "masked": (report or {}).get("masked", {}),
+                            "risk": (report or {}).get("risk"),
                             "exposed_to_model": received,
                             "ms": int((time.perf_counter() - started) * 1000), "first_ms": first_ms,
                             "leaks": find_leaks(text), "stages": _stages(body.gateway, report)})
 
-    return StreamingResponse(stream(), media_type="text/event-stream",
+    resp = StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
+    if new_uid:
+        _set_visitor(resp, uid)
+    return resp
 
 
-def _friendly(status: int, detail: str) -> str:
+def _friendly(status: int, detail: str, headers=None) -> str:
+    wait = int((headers or {}).get("retry-after", "0") or 0)
     if status == 401:
         return "The chatbot's gateway key was rejected. Check GATEWAY_API_KEYS in .env."
+    if status == 403 and "user_blocked" in detail:
+        return (f"Your access is paused for a security review after repeated blocked messages. "
+                f"It lifts in about {max(1, round(wait / 60))} min, or an administrator can clear it.")
     if status == 429:
-        return "Too many requests. Wait a minute and try again."
+        return f"Too many requests. Wait {max(1, wait)} s and try again."
     return f"The request failed (status {status})."

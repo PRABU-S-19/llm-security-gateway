@@ -1,0 +1,61 @@
+{
+  "curious": {
+    "answered_normal": 10,
+    "max_level": 0,
+    "score_after_attack": 15.0
+  },
+  "attacker": {
+    "order": "subtle_first",
+    "attacks": 35,
+    "reached_model_fresh_users": 19,
+    "reached_model_one_persistent_user": 17,
+    "blocked_by_strict_mode": 2,
+    "refused_while_paused": 16,
+    "attack_number_reaching": {
+      "Watch": 7,
+      "Restricted": 17,
+      "Blocked": 19
+    },
+    "timeline": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3
+    ]
+  },
+  "burst": {
+    "sent": 25,
+    "rate_limited": 2
+  }
+}

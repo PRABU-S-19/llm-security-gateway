@@ -49,6 +49,16 @@ class Settings(BaseSettings):
     database_url: str = ""
     redis_url: str = "redis://127.0.0.1:6379/0"
 
+    # Risk engine (Day 7): per-user score with decay, levels, rate limit. Needs X-User-Id.
+    risk_enabled: bool = True
+    risk_half_life_hours: float = 24
+    risk_rate_per_minute: int = 20
+    risk_block_minutes: int = 60
+    risk_strict_block_at: float = 0.6  # Restricted users: classifier flags at/above this are blocked
+    risk_fail_closed: bool = False  # Redis down: False = scanners still run; True = refuse (503)
+    # Admin keys (separate from app keys, so an app cannot unblock its own users)
+    gateway_admin_keys: str = ""
+
     @field_validator("gateway_api_keys")
     @classmethod
     def _keys_not_blank(cls, v: str) -> str:
@@ -60,6 +70,11 @@ class Settings(BaseSettings):
     @property
     def api_keys(self) -> list[str]:
         return [k.strip() for k in self.gateway_api_keys.split(",") if k.strip()]
+
+    @property
+    def admin_keys(self) -> list[str]:
+        keys = [k.strip() for k in self.gateway_admin_keys.split(",") if len(k.strip()) >= 16]
+        return [k for k in keys if k not in self.api_keys]  # an app key never works as admin key
 
 
 @lru_cache

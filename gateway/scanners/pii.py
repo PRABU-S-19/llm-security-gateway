@@ -155,3 +155,4 @@ def mask(text: str, allowed: frozenset[str] = frozenset(),
 
 
 LABELS = {d.kind: d.label for d in DETECTORS}
+SECRET_KINDS = frozenset(d.kind for d in DETECTORS if d.secret)

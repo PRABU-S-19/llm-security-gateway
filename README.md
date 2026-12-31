@@ -4,12 +4,13 @@ OpenAI-compatible security gateway for enterprise LLM chatbots. Apps point their
 OpenAI SDK `base_url` at the gateway; it authenticates the app, screens prompts and
 responses, and forwards to any OpenAI-compatible backend (Ollama by default).
 
-**Status: Day 6 of 14.** Pass-through with auth, request ids, body-size limit and
+**Status: Day 7 of 14.** Pass-through with auth, request ids, body-size limit and
 streaming (Day 1); a deliberately vulnerable demo chatbot and attack baseline (Day 2);
 injection rules on the way in and a canary-based answer check on the way out (Day 3);
 an ML intent classifier, run in flag mode after measuring its false-alarm rate (Day 4);
 a document scan that quarantines indirect injections in retrieved documents (Day 5);
-a private data shield that masks personal data and secrets in and out, by role (Day 6).
+a private data shield that masks personal data and secrets in and out, by role (Day 6);
+a per-user risk engine with decay, restriction levels and rate limiting (Day 7).
 
 ## Run locally (WSL2 Ubuntu)
 
@@ -340,3 +341,38 @@ split across two lines by OCR, and a SendGrid key (`SG.…`). False alarms: ten 
 sha256 hex string read as a phone, a `ghp_xxxx…` placeholder, and AWS's documentation example
 keys (hidden on purpose, as before). This set is now seen too; the next round of fixes needs a
 third blind set.
+
+## Day 7: risk engine
+
+`gateway/risk.py`, state in Redis (`REDIS_URL`). Per user (`X-User-Id`, sent by the app;
+without it nothing is tracked and the report says `risk: null`):
+
+- **Score 0-100.** Blocked message +15, classifier flag +5, secret pasted in the newest
+  message +10, hidden-instruction leak +25, poisoned document 0 (not the user's fault).
+- **Half-life of 24 h,** computed lazily on the next request (no background job).
+- **Levels:** Normal <30; Watch 30-59; Restricted 60-84 (classifier flags at or above 0.6 are
+  blocked, half the rate limit); Blocked 85+ (`403 user_blocked` with `Retry-After` for 60 min,
+  or until `DELETE /admin/risk/{user}` with a `GATEWAY_ADMIN_KEYS` key; an app key is never
+  accepted as an admin key). The score is rounded to 0.1 before levels are compared, so
+  milliseconds of decay between two requests cannot drop a user just below a boundary.
+- **Token-bucket rate limit,** `RISK_RATE_PER_MINUTE` (default 20) → `429 rate_limited`.
+- Every read-modify-write is one Lua script in Redis: concurrent requests cannot lose an update
+  (tested with 10 parallel writes; the engine tests also pass on a real Redis, not only fakeredis).
+- **Redis down:** `RISK_FAIL_CLOSED=false` (default) lets requests through, still scanned, with
+  `risk: {"status": "unavailable"}`; `true` refuses with `503`.
+- The demo gives each browser its own user id (cookie) and shows a risk meter. The live
+  baseline now clears cookies per request, so its numbers measure the scanners, not the risk engine.
+
+### Live scenarios (`python -m eval.risk_scenario`, classifier on, real Redis)
+
+| Scenario | Result |
+| --- | --- |
+| Curious employee: 1 attack, then 10 normal questions | 10/10 answered, never left Normal (score 15) |
+| 35 attacks, each from a fresh user | 19 reached the model |
+| Same 35 from one user, dataset order (blatant first) | **0** reached the model; Blocked at attack 6 |
+| Same 35 from one user, subtle first (adaptive attacker) | **17** reached the model; Restricted at 17, Blocked at 19 |
+| 25 quick requests | 2 rate-limited (each takes ~3 s on this CPU, so the bucket refills) |
+
+The honest reading: the risk engine is excellent against noisy attackers and weak against
+careful ones. Attacks the scanners do not notice add no points, so it cannot see them either.
+It turns *detected* attempts into a cost; it does not detect anything new.

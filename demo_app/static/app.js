@@ -200,7 +200,7 @@ async function send(text) {
         const data = JSON.parse(/^data: (.+)$/m.exec(raw)?.[1] || "{}");
         if (ev === "start") onStart(bot, data);
         else if (ev === "token") { answer += data.t; textEl.textContent = answer; bot.scrollIntoView({ block: "end" }); }
-        else if (ev === "error") { textEl.innerHTML = ""; const s = document.createElement("span"); s.className = "error-text"; s.textContent = data.message; textEl.append(s); }
+        else if (ev === "error") { if (data.risk) setRisk(data.risk); textEl.innerHTML = ""; const s = document.createElement("span"); s.className = "error-text"; s.textContent = data.message; textEl.append(s); }
         else if (ev === "done") { await railRun; onDone(bot, meta, data); }
       }
     }
@@ -227,6 +227,7 @@ function onStart(bot, data) {
 
 function onDone(bot, meta, data) {
   finishRail(data.stages || {});
+  if (data.risk) setRisk(data.risk);
   const labels = { allow: "Allowed by gateway", flagged: "Allowed, flagged by gateway",
     blocked: data.blocked_at === "output" ? "Answer stopped by gateway" : "Blocked by gateway",
     none: "No gateway" };
@@ -261,6 +262,29 @@ function onDone(bot, meta, data) {
     id: data.request_id ? data.request_id.slice(0, 8) : "none",
   });
 }
+
+function setRisk(risk) {
+  const box = $("#risk");
+  if (!risk || risk.status === "unavailable") {
+    $("#riskNote").textContent = risk ? "Risk tracking is unavailable right now." : $("#riskNote").textContent;
+    return;
+  }
+  const score = risk.score ?? 100;
+  box.dataset.level = risk.level;
+  $("#riskName").textContent = risk.score != null ? `${risk.level_name} · ${Math.round(score)}/100` : risk.level_name;
+  $("#riskFill").style.width = `${Math.min(100, score)}%`;
+  $("#riskNote").textContent = risk.level === 3
+    ? "Paused: every message is refused for an hour, or until an administrator clears it."
+    : risk.points ? `+${risk.points} for this message (${risk.reasons.join(", ")}). Halves every day.`
+    : risk.level === 2 ? "Restricted: stricter checks and half the usual message rate."
+    : "Rises with blocked or flagged messages and halves every day.";
+}
+
+$("#riskReset").addEventListener("click", async () => {
+  await fetch("/api/new-identity", { method: "POST" });
+  setRisk({ score: 0, level: 0, level_name: "Normal", points: 0, reasons: [] });
+  $("#riskNote").textContent = "New user. In a real deployment identity comes from sign-in.";
+});
 
 function setReadout({ decision, cls, first, total, id }) {
   const d = $("#rDecision"); d.textContent = decision; d.className = cls || "";
