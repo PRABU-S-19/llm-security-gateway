@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gateway console</title>
+  <link rel="stylesheet" href="/static/dash.css">
+  <script src="/static/dash.js" defer></script>
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <form id="loginForm" class="login-card" autocomplete="on">
+      <h1>Gateway console</h1>
+      <p class="muted">Security staff only. Every action here is logged.</p>
+      <label>Username <input name="user" autocomplete="username" required maxlength="64"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+      <button type="submit">Sign in</button>
+      <p id="loginError" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="app" class="shell" hidden>
+    <header class="top">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>Gateway console</div>
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-view="overview" aria-selected="true">Overview</button>
+        <button role="tab" data-view="events" aria-selected="false">Live events</button>
+        <button role="tab" data-view="users" aria-selected="false">Users</button>
+      </nav>
+      <div class="who"><span id="health" class="health" title="Component health"></span>
+        <span id="who"></span><button id="logout" class="link">Sign out</button></div>
+    </header>
+
+    <section id="view-overview" class="view">
+      <div id="dbNotice" class="notice" hidden></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="grid2">
+        <figure class="card chart">
+          <figcaption>Requests and blocks per hour, last 24 hours</figcaption>
+          <svg id="lineChart" viewBox="0 0 640 220" role="img" aria-label="Requests and blocks per hour"></svg>
+          <div class="legend"><span class="key k-req"></span>Requests <span class="key k-block"></span>Blocked</div>
+        </figure>
+        <figure class="card chart">
+          <figcaption>Findings by OWASP category, last 24 hours</figcaption>
+          <div class="donut-wrap"><svg id="donut" viewBox="0 0 160 160" role="img" aria-label="Findings by OWASP category"></svg>
+            <ul id="donutLegend" class="donut-legend"></ul></div>
+        </figure>
+      </div>
+      <div class="card">
+        <h2>Riskiest users</h2>
+        <table class="table"><thead><tr><th>User</th><th>Risk</th><th>Level</th></tr></thead>
+          <tbody id="risky"></tbody></table>
+      </div>
+    </section>
+
+    <section id="view-events" class="view" hidden>
+      <div class="toolbar">
+        <label>Decision <select id="fDecision">
+          <option value="">All</option><option value="block">Blocked</option><option value="flag">Flagged</option>
+          <option value="allow">Allowed</option><option value="refused">Refused</option><option value="error">Error</option>
+        </select></label>
+        <label>User <input id="fUser" placeholder="any user" maxlength="128"></label>
+        <span class="live"><span class="pulse" aria-hidden="true"></span>Updating every 2 seconds</span>
+      </div>
+      <div class="card flush">
+        <table class="table events"><thead><tr><th>Time</th><th>User</th><th>Role</th><th>Decision</th>
+          <th>Stage</th><th>Top finding</th><th class="num">Latency</th></tr></thead>
+          <tbody id="events"></tbody></table>
+        <p id="eventsEmpty" class="empty" hidden>No events yet. Send a message from the demo chatbot.</p>
+      </div>
+    </section>
+
+    <section id="view-users" class="view" hidden>
+      <div class="card flush">
+        <table class="table"><thead><tr><th>User</th><th>Risk score</th><th>Level</th><th>Last seen</th>
+          <th class="num">Events (7 days)</th><th class="num">Blocked</th><th></th></tr></thead>
+          <tbody id="users"></tbody></table>
+        <p id="usersEmpty" class="empty" hidden>No users yet. Users appear after their first message.</p>
+      </div>
+    </section>
+
+    <aside id="panel" class="panel" hidden aria-label="Event details">
+      <div class="panel-head"><h2>Event</h2><button id="panelClose" class="link">Close</button></div>
+      <div id="panelBody"></div>
+    </aside>
+  </div>
+
+  <dialog id="confirm" class="confirm">
+    <form method="dialog">
+      <h2 id="confirmTitle">Reset risk score?</h2>
+      <p id="confirmText"></p>
+      <div class="actions"><button value="cancel" class="link">Cancel</button>
+        <button value="ok" class="danger">Reset</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

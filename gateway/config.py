@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     # Links and email addresses are kept only for these domains (and their subdomains).
     doc_scan_enabled: bool = True
     doc_allowed_domains: str = ""  # comma-separated, e.g. "acme.example,acmecorp.example"
+    doc_scan_user_pastes: bool = True  # also scan long text pasted into user messages (Day 10)
 
     # Private data shield (Day 6). Masks personal data and secrets on the way in and out.
     # Roles listed here may see personal data (not secrets) in documents and answers.
@@ -47,6 +48,10 @@ class Settings(BaseSettings):
     classifier_flag_at: float = 0.5
     classifier_fail_closed: bool = False
     database_url: str = ""
+    # Audit log (Day 10): one event per chat request, to this JSON-lines file and to Postgres
+    # (when database_url is set). Never raw prompts: a SHA-256 and a masked 200-character excerpt.
+    audit_enabled: bool = True
+    audit_jsonl_path: str = "logs/audit.jsonl"
     redis_url: str = "redis://127.0.0.1:6379/0"
 
     # Risk engine (Day 7): per-user score with decay, levels, rate limit. Needs X-User-Id.

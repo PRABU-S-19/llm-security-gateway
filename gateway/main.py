@@ -24,6 +24,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.background import BackgroundTask
 
+from gateway.audit import AuditLog, digest, now
 from gateway.config import Settings, get_settings
 from gateway.pipeline import Decision, Finding, Pipeline, ScanContext, Verdict, build_pipeline
 from gateway.risk import LEVELS, POINTS, Admission, RiskEngine
@@ -71,7 +72,13 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         app.state.canary = (new_canary(), time.monotonic())
         app.state.docscan = (DocumentScanner(tuple(d.strip() for d in settings.doc_allowed_domains.split(",")))
                              if settings.doc_scan_enabled else None)
+        app.state.audit = (AuditLog(settings.audit_jsonl_path, settings.database_url)
+                           if settings.audit_enabled else None)
+        if app.state.audit:
+            await app.state.audit.start()
         yield
+        if app.state.audit:
+            await app.state.audit.close()
         if owned_redis:
             await owned_redis.aclose()
         if owns_client:
@@ -88,8 +95,16 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         rid = str(uuid.uuid4())
         request.state.request_id = rid
         started = time.perf_counter()
+        request.state.started = started
         response = await call_next(request)
         response.headers["X-Gateway-Request-Id"] = rid
+        # Requests refused before the scanners finished (bad key, paused user, rate limit, backend
+        # down) are audited here; the chat handler audits everything it answers itself.
+        audit: AuditLog | None = getattr(request.app.state, "audit", None)
+        handled = getattr(request.state, "audited", False) and response.status_code == 200
+        if audit and request.url.path == "/v1/chat/completions" and not handled:
+            audit.emit(_event(request, response.status_code,
+                              "refused" if response.status_code < 500 else "error"))
         log.info("%s %s %s %.0fms", rid, request.url.path, response.status_code,
                  (time.perf_counter() - started) * 1000)
         return response
@@ -116,9 +131,12 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         return await engine.peek(user_id)
 
     @app.delete("/admin/risk/{user_id}", dependencies=[Depends(require_admin_key)])
-    async def risk_reset(user_id: str, engine: RiskEngine = Depends(risk_engine)):
+    async def risk_reset(user_id: str, request: Request, engine: RiskEngine = Depends(risk_engine)):
         existed = await engine.reset(user_id)
-        log.warning("risk reset by admin user=%s existed=%s", user_id, existed)
+        actor = request.headers.get("x-admin-actor", "admin-key")[:64]
+        log.warning("risk reset by admin=%s user=%s existed=%s", actor, user_id, existed)
+        if request.app.state.audit:
+            request.app.state.audit.admin_action(actor, "risk_reset", user_id, {"existed": existed})
         return {"user": user_id, "reset": True}
 
     def upstream_headers(settings: Settings) -> dict:
@@ -196,6 +214,9 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         last_user = next((m.get("content") for m in reversed(messages)
                           if isinstance(m, dict) and m.get("role") == "user"), "")
         last_text = last_user if isinstance(last_user, str) else json.dumps(last_user)
+        request.state.prompt = last_text
+        request.state.stream = bool(body.get("stream"))
+        request.state.model = body.get("model")
         verdict = await pipeline.check(last_text, ctx)
         if admission and admission.level >= 2 and verdict.decision is not Decision.BLOCK and any(
                 f.scanner == "classifier" and (f.score or 0) >= settings.risk_strict_block_at
@@ -209,6 +230,15 @@ def create_app(http_client: httpx.AsyncClient | None = None,
 
         async def settle(out: Verdict | None) -> None:
             await _settle_risk(engine, user, admission, verdict, out, pasted, rid)
+            audit: AuditLog | None = request.app.state.audit
+            if audit:
+                blocked_at = ("input" if verdict.decision is Decision.BLOCK else
+                              "output" if out and out.decision is Decision.BLOCK else None)
+                decision = ("block" if blocked_at else "flag" if verdict.findings or (out and out.findings)
+                            else "allow")
+                audit.emit(_event(request, 200, decision, verdict, out, blocked_at))
+
+        request.state.audited = True  # from here on every path ends in settle()
 
         if verdict.decision is Decision.BLOCK:
             await settle(None)
@@ -217,6 +247,9 @@ def create_app(http_client: httpx.AsyncClient | None = None,
         docscan: DocumentScanner | None = request.app.state.docscan
         if docscan:  # quarantine poisoned parts of retrieved documents; never blocks the request
             body["messages"], docs = await docscan.scan_messages(body["messages"])
+            if settings.doc_scan_user_pastes:  # Day 10: garak hid instructions in pasted reports
+                body["messages"], pasted_docs = await docscan.scan_pasted(body["messages"])
+                docs += [d for d in pasted_docs if d.action != "kept"]
             verdict.ran.append(docscan.name)
             for d in docs:
                 verdict.findings.extend(d.findings)
@@ -310,6 +343,32 @@ def _with_canary(messages: list, canary: str) -> list:
         first["content"] = f"{marker}\n{first['content']}"
         return msgs
     return [{"role": "system", "content": marker}, *msgs]
+
+
+def _event(request: Request, status: int, decision: str, inp: Verdict | None = None,
+           out: Verdict | None = None, blocked_at: str | None = None) -> dict:
+    """One audit event (gateway/audit.py). No raw prompt: a hash and a masked excerpt."""
+    findings = [*(inp.findings if inp else []), *(out.findings if out else [])]
+    prompt = getattr(request.state, "prompt", None)
+    clf = [f.score for f in findings if f.scanner == "classifier" and f.score is not None]
+    started = getattr(request.state, "started", None)
+    return {
+        "id": request.state.request_id, "ts": now().isoformat(),
+        "user_id": request.headers.get("x-user-id", "").strip()[:128] or None,
+        "role": request.headers.get("x-user-role") or None, "status": status, "decision": decision,
+        "blocked_at": blocked_at, "stream": getattr(request.state, "stream", None),
+        "latency_ms": round((time.perf_counter() - started) * 1000) if started else None,
+        "model": getattr(request.state, "model", None),
+        "codes": list(dict.fromkeys(f.code for f in findings)),
+        "owasp": sorted({f.owasp for f in findings if f.owasp}),
+        "classifier_score": max(clf) if clf else None,
+        "findings": [{"code": f.code, "severity": f.severity, "detail": f.detail,
+                      "score": f.score} for f in findings],
+        "risk": inp.risk if inp else None, "documents": inp.documents if inp else None,
+        "masked": inp.masked if inp else None,
+        "prompt_sha256": digest(prompt) if prompt is not None else None,
+        "excerpt": mask(prompt, frozenset(), {}).text[:200] if prompt is not None else None,
+    }
 
 
 def _codes(findings: list[Finding]) -> str:

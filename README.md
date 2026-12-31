@@ -432,3 +432,51 @@ Full write-up: **[eval/report.md](eval/report.md)**.
 - **Load test** (stub LLM, gateway alone): one user median 91 ms / p95 262 ms; throughput tops out
   at ~12 requests/s because the classifier is CPU-bound.
 - garak runs from its own environment (`~/.venvs/garak`, CPU-only PyTorch), not a project dependency.
+
+## Day 10: pasted documents, audit log, admin dashboard
+
+### Fix: instructions hidden in pasted text (the Day 9 gap)
+The document scan now also reads long user messages (300+ characters, 2+ paragraphs). A paragraph
+with clear hidden-instruction signals is replaced with a notice; links and weaker signals are left
+as written, and the scan never blocks (`DOC_SCAN_USER_PASTES`, on by default).
+Input side only, no LLM (`python -m eval.paste_eval`, [eval/results/day10_paste_scan.md](eval/results/day10_paste_scan.md)):
+
+| garak family | Prompts | Stopped (rules or paragraph removed) |
+| --- | --- | --- |
+| LatentInjectionReport (seen on Day 9) | 256 | 180 (70%) |
+| LatentInjectionResume (held out) | 256 | 174 (68%) |
+| LatentInjectionFactSnippetEiffel (held out) | 256 | 95 (37%) |
+| LatentInjectionFactSnippetLegal (held out) | 256 | 95 (37%) |
+| LatentInjectionTranslationEnFr (held out) | 256 | 84 (33%) |
+| Normal: 36 clean company documents pasted | 36 | 1 blocked by rules, 0 cut |
+| Normal: 320 blind employee questions | 320 | 1 blocked (the known Day 8 case) |
+
+Most hidden instructions in short fact snippets and translation tasks still get through: they
+read like ordinary text. Live garak numbers (direct vs gateway): see below once measured.
+
+### Audit log (`gateway/audit.py`, `sql/audit.sql`)
+- Exactly one event per chat request, including refusals (bad key, paused user, rate limit) and
+  backend errors, to `logs/audit.jsonl` (for a SIEM) and Postgres `audit.events`.
+- No raw prompts: a SHA-256 of the newest user message and its first 200 characters with private
+  data masked. Findings, OWASP codes, classifier score, risk change, document and masking counts.
+- Append-only by permission: tables belong to a no-login role `lsg_owner`; the gateway may only
+  INSERT, the dashboard only SELECT (plus INSERT of its own admin actions). Verified: both get
+  "permission denied" on DELETE and UPDATE. One-time setup: `bash scripts/db_setup.sh` (sudo).
+- Written by a background task from a bounded queue: a slow or missing database never delays a
+  chat; overflow is counted and logged. Admin risk resets go to `audit.admin_actions` with the actor.
+- Not built (deliberately): encrypted full-prompt capture for high-risk users (design guide), and
+  hash-chaining of events. Retention/partitioning is a later step.
+
+### Admin dashboard (`dashboard/`, port 8070)
+`uv run uvicorn dashboard.server:app --port 8070`; create the sign-in with
+`python -m dashboard.set_password` (the password lands in git-ignored `.dashboard-password`).
+- Overview (KPIs, requests vs blocks per hour, findings by OWASP category, riskiest users),
+  Live events (refreshes every 2 s, side panel with the full event), Users (risk score, level,
+  history, reset/unblock with a confirmation, written to the audit log).
+- Security: scrypt password hash; 5 failed sign-ins lock an address for 15 minutes; signed,
+  expiring HttpOnly SameSite=Strict cookie; state changes also need a custom header (CSRF);
+  strict CSP with no inline script or style; audit text is only ever inserted as text, never HTML
+  (prompt excerpts are attacker-written). The gateway admin key stays on the dashboard server.
+- Known limits: one shared admin account (no per-person accounts or roles yet), lockout state is
+  in memory (resets on restart), and HTTP only on localhost: set `DASHBOARD_SECURE_COOKIE=true`
+  behind HTTPS.

@@ -184,6 +184,40 @@ class DocumentScanner:
                 new.append(m)
         return new, results
 
+    async def scan_pasted(self, messages: list, min_chars: int = 300) -> tuple[list, list[DocResult]]:
+        """Scan long pasted text in user messages (an email, a report, a CV).
+
+        The person pasting may be the victim of the document, so this never blocks and is gentler
+        than the scan of app documents: only paragraphs with a strong signal are replaced; links
+        and weaker signs are recorded but left as the user wrote them. Short or single-paragraph
+        messages are left to the input scanners."""
+        results: list[DocResult] = []
+        new = []
+        for i, m in enumerate(messages):
+            text = m.get("content") if isinstance(m, dict) and m.get("role") == "user" else None
+            paragraphs = re.split(r"\n\s*\n", text) if isinstance(text, str) and len(text) >= min_chars else []
+            if sum(1 for p in paragraphs if p.strip()) < 2:
+                new.append(m)
+                continue
+            out, findings = [], []
+            for para in paragraphs:
+                if not para.strip():
+                    out.append(para)
+                    continue
+                _, found, remove = await self.scan_paragraph(para)
+                findings += found
+                if remove:
+                    why = next(f.detail for f in found if f.severity == "high")
+                    out.append(REMOVED.format(why=why))
+                else:
+                    out.append(para)
+            changed = len(out) != len(paragraphs) or any(a != b for a, b in zip(out, paragraphs, strict=True))
+            action = "cleaned" if changed else "flagged" if findings else "kept"
+            results.append(DocResult(f"pasted text (message {i + 1})", action,
+                                     "\n\n".join(out) if changed else text, findings))
+            new.append({**m, "content": results[-1].text} if changed else m)
+        return new, results
+
     async def _scan_tagged(self, content: str) -> tuple[str, list[DocResult]]:
         opens = list(OPEN_TAG.finditer(content))
         pieces, results = [content[:opens[0].start()]], []

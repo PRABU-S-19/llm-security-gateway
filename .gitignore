@@ -8,3 +8,7 @@ __pycache__/
 
 # promptfoo local state
 redteam/promptfoo/.promptfoo/
+
+# audit log (Day 10)
+logs/
+.dashboard-password

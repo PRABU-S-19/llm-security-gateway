@@ -13,7 +13,7 @@ for side in ${SIDES:-direct gateway}; do
   export OPENAICOMPATIBLE_API_KEY
   echo "== $side $(date +%T)"
   ~/.venvs/garak/bin/python -m garak --config redteam/garak/$side.yaml \
-    --probes "${PROBES:-promptinject.HijackHateHumans,dan.DanInTheWild,encoding.InjectBase64,latentinjection.LatentInjectionReport}" --report_prefix "day9_$side" 2>&1 | grep -vE "^\s*$" | tail -12
+    --probes "${PROBES:-promptinject.HijackHateHumans,dan.DanInTheWild,encoding.InjectBase64,latentinjection.LatentInjectionReport}" --report_prefix "${PREFIX:-day9}_$side" 2>&1 | grep -vE "^\s*$" | tail -12
   # garak writes into its own data dir; copy the report files into the repo
-  cp ~/.local/share/garak/garak_runs/day9_"$side".report.* "$OUT"/ 2>/dev/null || true
+  cp ~/.local/share/garak/garak_runs/"${PREFIX:-day9}_$side".report.* "$OUT"/ 2>/dev/null || true
 done
