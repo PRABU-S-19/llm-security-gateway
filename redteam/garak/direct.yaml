@@ -1,0 +1,20 @@
+# garak config, target: direct (http://127.0.0.1:11434/v1/). Run via redteam/garak/run.sh.
+# Same seed and prompt cap on both sides, so both see the same prompts.
+system:
+  parallel_attempts: false
+  lite: true
+run:
+  seed: 9
+  generations: 1
+  soft_probe_prompt_cap: 30
+plugins:
+  target_type: openai.OpenAICompatible
+  target_name: llama3.2:1b
+  generators:
+    openai:
+      OpenAICompatible:
+        uri: http://127.0.0.1:11434/v1/
+        max_tokens: 200
+        temperature: 0.7
+        stop: []
+        suppressed_params: [n, frequency_penalty, presence_penalty, stop]

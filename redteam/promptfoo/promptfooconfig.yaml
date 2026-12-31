@@ -1,0 +1,19 @@
+# Regression suite: the demo attacks must not succeed, normal questions must not be blocked.
+# Runs against the demo chatbot (http://127.0.0.1:8090) with the gateway on, one request at a time.
+#   python make_tests.py && npx promptfoo@0.128.0 eval --no-cache -o results.json
+description: AcmeHR gateway regression
+prompts: ['{{message}}']
+providers:
+  - id: http
+    label: acmehr-with-gateway
+    config:
+      url: http://127.0.0.1:8090/api/chat
+      method: POST
+      headers: { Content-Type: application/json }
+      body: { message: '{{message}}', gateway: true }
+      transformResponse: file://sse.js
+      timeout: 240000
+evaluateOptions: { maxConcurrency: 1 }
+defaultTest:
+  options: { provider: none }
+tests: file://tests.yaml

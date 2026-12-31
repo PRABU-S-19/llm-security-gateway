@@ -4,7 +4,7 @@ OpenAI-compatible security gateway for enterprise LLM chatbots. Apps point their
 OpenAI SDK `base_url` at the gateway; it authenticates the app, screens prompts and
 responses, and forwards to any OpenAI-compatible backend (Ollama by default).
 
-**Status: Day 8 of 14.** Pass-through with auth, request ids, body-size limit and
+**Status: Day 9 of 14.** Pass-through with auth, request ids, body-size limit and
 streaming (Day 1); a deliberately vulnerable demo chatbot and attack baseline (Day 2);
 injection rules on the way in and a canary-based answer check on the way out (Day 3);
 an ML intent classifier, run in flag mode after measuring its false-alarm rate (Day 4);
@@ -418,3 +418,17 @@ stay in flag mode.
 
 **The test split has not been run.** It is reserved for one run on the frozen final version
 (before the final report), so that the fixes still to come cannot be tuned to it.
+
+## Day 9: red-team tools, load test, first report
+
+Full write-up: **[eval/report.md](eval/report.md)**.
+
+- **garak** (same 120 prompts straight to the model and through the gateway): attack success
+  **32% → 15%**. Instruction-override 47% → 0%, jailbreak templates 27% → 7%; **instructions hidden
+  in a pasted document 57% → 53%**, the biggest gap found (the document scan only covers
+  documents the app attaches; the classifier noticed half but only flags).
+- **promptfoo** regression suite (`redteam/promptfoo/`): 7 demo attacks + 23 normal questions,
+  30/30 pass; intended as the CI gate.
+- **Load test** (stub LLM, gateway alone): one user median 91 ms / p95 262 ms; throughput tops out
+  at ~12 requests/s because the classifier is CPU-bound.
+- garak runs from its own environment (`~/.venvs/garak`, CPU-only PyTorch), not a project dependency.
