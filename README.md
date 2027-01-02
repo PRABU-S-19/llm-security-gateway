@@ -12,7 +12,8 @@ on every push by CI. All data is synthetic.
 **Live demo:** on request: a temporary link only your email can open ([how](docs/HOSTING.md)) ·
 **Video:** 3-minute walkthrough, link added after recording ·
 **Threat model:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
-**Build log:** [docs/BUILD_LOG.md](docs/BUILD_LOG.md)
+**Build log:** [docs/BUILD_LOG.md](docs/BUILD_LOG.md) ·
+**Beginner's guide (PDF):** [the whole project explained step by step, no background needed](docs/LLM-Security-Gateway-Guide.pdf)
 
 ## How it works
 
